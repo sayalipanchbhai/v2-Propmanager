@@ -1,0 +1,98 @@
+# PropManager — v2 integrated build
+
+PropManager is a broker-supported rental platform with a B2C discovery journey and a B2B brokerage workspace. This folder combines the **v2 visual redesign** (vanilla JS + Vite) with the full Flask backend and workflows built through Phase 5.
+
+The app covers: role-aware accounts, searchable listings with a map, unit-level inventory, applications with timelines, a broker priority queue and board, in-app notifications, organizations/teams/invitations, per-organization commission terms, owner leads, vendor/technician operations, SLA flags, audit logging, advisory SLAs, feedback, documents, preventive maintenance, analytics, a plain-language policy page and a navigation assistant.
+
+> Demo only: commission entries are obligations, no money is collected, broker accounts are provisioned by the operator, and legal wording is not invented in the app.
+
+## Project layout
+
+```text
+v2-Propmanager-main/
+├── backend/          Flask API, SQLite/Postgres support, pytest suite
+├── docs/             PRD, API, deployment, operations, legal and feature script
+├── src/              v2 frontend (main.js, services, hooks, data, CSS)
+│   ├── services/     apiClient.js + backendAdapter.js (maps backend JSON to v2 models)
+│   ├── data/         demoData.js fallback for VITE_DATA_MODE=demo
+│   └── styles.css    v2 visual system
+├── index.html
+├── vite.config.js    /api proxy to Flask
+├── vercel.mjs        Frontend build + API/public-page rewrites
+└── .env.example
+```
+
+## Run locally
+
+Requirements: Node.js and Python 3.10+.
+
+From the repository root:
+
+```sh
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r backend/requirements-dev.txt
+npm install
+```
+
+Copy `.env.example` to `.env`. For local HTTP, set `COOKIE_SECURE=false`. For hosted Postgres (Neon), set `DATABASE_URL` instead; SQLite remains the local default.
+
+Terminal 1 — API:
+
+```sh
+COOKIE_SECURE=false .venv/bin/python -m flask --app backend.app run
+```
+
+Terminal 2 — frontend:
+
+```sh
+npm run dev
+```
+
+Open the Vite URL (usually `http://localhost:5173`). `/api` is proxied to Flask at `127.0.0.1:5000`.
+
+Seed realistic demo data:
+
+```sh
+COOKIE_SECURE=false .venv/bin/python -m flask --app backend.app seed-demo
+# or --reset to recreate it
+```
+
+Demo password for every seeded account: `DemoPass123!`
+
+| Role | Email |
+| --- | --- |
+| Broker | `broker@propmanager.demo` |
+| Owner | `owner@propmanager.demo` |
+| Renter | `renter-a@propmanager.demo`, `renter-b@propmanager.demo`, `renter-c@propmanager.demo` |
+
+## Frontend-to-backend adapter
+
+The v2 UI expects collections such as `requests`, `properties`, `tenants`, `technicians`, `notifications` and `activity`. `src/services/backendAdapter.js` fetches the real API and maps each response into those view models:
+
+- `requests` ← `/api/tickets` (timeline, SLA flags, assignee, vendor, cost, photos)
+- `properties`, `units`, `tenants` ← `/api/properties`, `/api/properties/:id/units`, `/api/applications`
+- `technicians` ← organization assignees + vendors
+- `payments` ← `/api/commissions` (ledger only)
+- `activity` ← `/api/orgs/:id/audit`
+- `documents`, `preventive` ← organization endpoints
+- mutations map to tickets, operations, properties, units, vendors, leads, enquiries, feedback and saved searches
+
+Authentication uses real server sessions: `/api/auth/me`, `login`, `register`, `logout`. Cookies are `HttpOnly` + `SameSite`, CSRF tokens are sent on mutations, and roles come from the server — the old client-side role switch is disabled. Set `VITE_DATA_MODE=demo` only if you want the original browser-local demo data.
+
+## Public pages
+
+`/p/:id` renders a shareable public property page. `vercel.mjs` rewrites that path to the SPA.
+
+## Tests and build
+
+```sh
+.venv/bin/python -m pytest -q
+npm run build
+```
+
+All 33 backend tests pass and the production build succeeds.
+
+## Documentation
+
+See `docs/PRD.md` for scope and phase status, `docs/API.md` for endpoints, `docs/FEATURE_SCRIPT.md` for the demo walkthrough, `docs/DEPLOYMENT.md` and `docs/OPERATIONS.md` for hosting/backups, and `docs/LEGAL_APPROACH.md` for the internal legal posture.

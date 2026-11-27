@@ -1,0 +1,209 @@
+import { request, currentUser, login, register, logout } from './apiClient.js';
+
+let cachePromise = null;
+let snapshot = { user: null, orgId: null, orgs: [] };
+
+export const auth = {
+  currentUser: () => currentUser(),
+  login,
+  register,
+  logout: async () => { await logout(); invalidate(); },
+  get user() { return snapshot.user; },
+  get orgId() { return snapshot.orgId; },
+};
+
+export function invalidate() { cachePromise = null; snapshot = { user: null, orgId: null, orgs: [] }; }
+
+const cityOf = (address = '') => (address.split(',')[1] || address.split(',')[0] || 'India').trim();
+const ts = (seconds) => seconds ? new Date(seconds * 1000).toISOString() : null;
+const rupees = (paise) => Number(paise || 0) / 100;
+
+async function loadAll() {
+  const user = await currentUser();
+  if (!user) {
+    snapshot = { user: null, orgId: null, orgs: [] };
+    return empty();
+  }
+  const [propertiesData, applicationsData, ticketsData, commissionsData, dashboardData, notificationsData, orgsData] = await Promise.all([
+    request('/properties'), request('/applications'), request('/tickets?sort=priority'),
+    request('/commissions'), request('/dashboard'), request('/notifications?limit=100'),
+    request('/orgs').catch(() => ({ organizations: [] })),
+  ]);
+  const orgs = orgsData.organizations || [];
+  const orgId = orgs[0]?.id || null;
+
+  const unitsRaw = await Promise.all(propertiesData.properties.map(async (property) => {
+    try { return (await request(`/properties/${property.id}/units`)).units.map((unit) => ({ ...unit, property_id: property.id })); }
+    catch { return []; }
+  }));
+  const units = unitsRaw.flat();
+
+  const audit = orgId ? await request(`/orgs/${orgId}/audit?limit=100`).catch(() => ({ events: [] })) : { events: [] };
+  const leads = orgId ? await request(`/orgs/${orgId}/leads`).catch(() => ({ leads: [] })) : { leads: [] };
+  const vendors = orgId ? await request(`/orgs/${orgId}/vendors`).catch(() => ({ vendors: [] })) : { vendors: [] };
+  const assignees = orgId ? await request(`/orgs/${orgId}/assignees`).catch(() => ({ assignees: [] })) : { assignees: [] };
+  const enquiries = await request('/enquiries').catch(() => ({ enquiries: [] }));
+  const shortlists = await request('/shortlists').catch(() => ({ properties: [] }));
+  const savedSearches = await request('/saved-searches').catch(() => ({ searches: [] }));
+  const docsData = orgId ? await request(`/orgs/${orgId}/documents`).catch(() => ({ documents: [] })) : { documents: [] };
+  const preventiveData = orgId ? await request(`/orgs/${orgId}/preventive`).catch(() => ({ preventive: [] })) : { preventive: [] };
+  const terms = orgId ? await request(`/orgs/${orgId}/commission-terms`).catch(() => ({ terms: [] })) : { terms: [] };
+  const settings = orgId ? await request(`/orgs/${orgId}/settings`).catch(() => ({ settings: {} })) : { settings: {} };
+  const orgDashboard = orgId ? await request(`/orgs/${orgId}/dashboard`).catch(() => ({ summary: {} })) : { summary: {} };
+
+  const accepted = applicationsData.applications.filter((row) => row.status === 'Accepted');
+  const tenantIdFor = (propertyId, renterId) => accepted.find((row) => row.property_id === propertyId && row.renter_id === renterId)?.unit_id || '';
+
+  const properties = propertiesData.properties.map((row) => {
+    const open = ticketsData.tickets.filter((ticket) => ticket.property_id === row.id && !['Resolved', 'Skipped'].includes(ticket.status));
+    const urgent = open.filter((ticket) => ticket.priority === 'Urgent').length;
+    return {
+      id: row.id, name: row.title, address: row.address, city: cityOf(row.address), state: '',
+      units: row.unit_count, health: Math.max(40, 100 - open.length * 4 - urgent * 8),
+      type: row.property_type === 'Office/Commercial' ? 'Commercial' : 'Residential',
+      propertyType: row.property_type, rent: row.monthly_rent, bedrooms: row.bedrooms,
+      furnishing: row.furnished || 'Unfurnished', amenities: String(row.amenities || '').split(',').map((item) => item.trim()).filter(Boolean),
+      availability: row.status === 'Available' ? 'Available' : 'Occupied', image: row.image_url,
+      verification_status: row.verification_status, org_id: row.org_id, lat: row.latitude, lng: row.longitude,
+    };
+  });
+
+  const unitsView = units.map((row) => {
+    const application = accepted.find((item) => item.unit_id === row.id);
+    return {
+      id: row.id, number: row.unit_label, propertyId: row.property_id,
+      tenantId: application?.renter_id || '', bedrooms: application?.property_type === 'Apartment' ? 2 : 1,
+      occupancy: row.status === 'Rented' ? 'Occupied' : 'Vacant',
+    };
+  });
+
+  const tenants = accepted.map((row) => ({
+    id: row.renter_id, name: row.renter_name, email: row.renter_email, phone: '',
+    unitId: row.unit_id || '', since: ts(row.accepted_at)?.slice(0, 10) || '',
+  }));
+
+  const technicians = [
+    ...assignees.assignees.map((row) => ({ id: row.id, name: row.name, trade: row.role === 'technician' ? 'General repairs' : 'Coordination', rating: '—', jobs: 0, status: 'Available', initials: row.name.slice(0, 2).toUpperCase() })),
+    ...vendors.vendors.map((row) => ({ id: `v-${row.id}`, name: row.name, trade: row.service_type, rating: '—', jobs: 0, status: 'Available', initials: row.name.slice(0, 2).toUpperCase() })),
+  ];
+
+  const requests = ticketsData.tickets.map((row) => ({
+    id: row.id, title: row.title, description: row.description, category: row.category,
+    priority: row.priority, status: row.status === 'Skipped' ? 'Resolved' : row.status,
+    tenantId: row.renter_id, propertyId: row.property_id, unitId: tenantIdFor(row.property_id, row.renter_id),
+    technicianId: row.assignee_id || '', vendorId: row.vendor_id || '',
+    createdAt: ts(row.created_at), updatedAt: ts(row.updated_at), scheduledAt: ts(row.scheduled_at),
+    estimatedCost: rupees(row.repair_cost_paise), emergency: Boolean(row.emergency),
+    isOverdue: Boolean(row.is_overdue), similarCount: row.similar_issue_count, residentCount: row.similar_resident_count,
+    attachments: (row.photos || []).map((photo) => ({ name: photo.caption || 'Photo', type: 'image/*', data: photo.url })),
+    timeline: (row.history || []).map((event) => ({ label: event.new_status ? `Status: ${event.new_status}` : event.event_type, at: ts(event.created_at), actor: event.actor_name || 'PropManager' })),
+    comments: row.manager_note ? [{ author: 'Broker', text: row.manager_note, at: ts(row.updated_at), visibility: 'Internal' }] : [],
+    feedback: null,
+  }));
+
+  const visits = requests.filter((row) => row.scheduledAt).map((row) => ({
+    id: `s-${row.id}`, requestId: row.id, technicianId: row.technicianId, startsAt: row.scheduledAt,
+    duration: '1 hr', status: 'Confirmed',
+  }));
+
+  const notifications = notificationsData.notifications.map((row) => ({
+    id: row.id, title: row.title, detail: row.body, time: ts(row.created_at),
+    unread: !row.is_read, icon: row.type === 'ticket' ? 'wrench' : row.type === 'application' ? 'people' : 'bell',
+  }));
+
+  const activity = audit.events.map((row) => ({
+    id: row.id, actor: row.actor_name || 'PropManager', action: row.action, detail: row.details,
+    time: ts(row.created_at), type: row.entity_type,
+  }));
+
+  const documents = [
+    ...(docsData.documents || []).map((row) => ({ id: row.id, name: row.name, type: row.type, propertyId: row.property_id, size: row.size_label, updatedAt: ts(row.created_at), url: row.url })),
+    ...requests.flatMap((row) => row.attachments.map((file, index) => ({
+      id: `${row.id}-${index}`, name: file.name, type: 'JPG', propertyId: row.propertyId,
+      size: '—', updatedAt: row.updatedAt, url: file.data,
+    }))),
+  ];
+
+  const payments = commissionsData.commissions.map((row) => ({
+    id: row.id, tenantId: row.renter_id, propertyId: row.property_id,
+    amount: rupees(row.amount_paise), dueDate: `${row.billing_period}-01`, status: row.status === 'Waived' ? 'Paid' : row.status === 'Paid' ? 'Paid' : 'Due',
+    method: `${(row.rate_basis_points / 100).toFixed(0)}% ledger`,
+  }));
+
+  const meetings = enquiries.enquiries.map((row) => ({
+    id: row.id, propertyId: row.property_id, tenantId: row.renter_id, requester: row.renter_name || 'Renter',
+    type: 'Viewing request', startsAt: row.visit_date || '', notes: row.message, status: row.status, createdAt: ts(row.created_at),
+  }));
+
+  snapshot = { user, orgId, orgs };
+  return {
+    properties, units: unitsView, tenants, technicians, requests, visits,
+    preventive: preventiveData.preventive || [], notifications, activity, documents, payments, meetings,
+    leads: leads.leads, vendors: vendors.vendors, orgs,
+    shortlists: shortlists.properties.map((row) => row.id), savedSearches: savedSearches.searches,
+    applications: applicationsData.applications,
+    orgDetail: orgId ? {
+      id: orgId, name: orgs[0]?.name || '', role: orgs[0]?.member_role || (user.role === 'broker' ? 'broker' : 'member'),
+      members: assignees.assignees, invitations: [], terms: terms.terms,
+      settings: settings.settings, leads: leads.leads, audit: audit.events,
+      vendors: vendors.vendors,
+    } : null,
+    analytics: dashboardData.summary || {}, orgAnalytics: orgDashboard.summary || {}, commissions: commissionsData.commissions || [],
+  };
+}
+
+function empty() {
+  return { properties: [], units: [], tenants: [], technicians: [], requests: [], visits: [], preventive: [], notifications: [], activity: [], documents: [], payments: [], meetings: [], leads: [], vendors: [], orgs: [], applications: [], orgDetail: null, shortlists: [], savedSearches: [], analytics: {}, orgAnalytics: {}, commissions: [] };
+}
+
+export async function loadCollection(collection) {
+  if (!cachePromise) cachePromise = loadAll().catch((err) => { cachePromise = null; throw err; });
+  const data = await cachePromise;
+  return data[collection] || [];
+}
+
+const endpoints = {
+  properties: '/properties',
+  requests: '/tickets',
+  tenants: null,
+  units: null,
+  technicians: null,
+  documents: null,
+};
+
+export async function createRecord(collection, payload) {
+  invalidate();
+  if (collection === 'requests') return request('/tickets', { method: 'POST', body: JSON.stringify({ property_id: payload.propertyId, title: payload.title, description: payload.description, category: payload.category, priority: payload.priority }) });
+  if (collection === 'properties') return request('/properties', { method: 'POST', body: JSON.stringify({ title: payload.name, address: payload.address, monthly_rent: payload.rent || 0, unit_count: payload.units || 1, image_url: payload.image || '', property_type: payload.propertyType || 'Apartment' }) });
+  if (collection === 'units') return request(`/properties/${payload.propertyId}/units`, { method: 'POST', body: JSON.stringify({ unit_label: payload.number, monthly_rent: payload.rent || 0 }) });
+  if (collection === 'technicians') return request(`/orgs/${snapshot.orgId}/vendors`, { method: 'POST', body: JSON.stringify({ name: payload.name, service_type: payload.trade }) });
+  if (collection === 'tenants') return request(`/orgs/${snapshot.orgId}/leads`, { method: 'POST', body: JSON.stringify({ name: payload.name, email: payload.email, phone: payload.phone || '', source: 'Manual' }) });
+  if (collection === 'documents') return request(`/orgs/${snapshot.orgId}/documents`, { method: 'POST', body: JSON.stringify({ name: payload.name, url: payload.url, property_id: payload.propertyId || 0, type: payload.type || 'PDF', size_label: payload.size || '—' }) });
+  if (collection === 'preventive') return request(`/orgs/${snapshot.orgId}/preventive`, { method: 'POST', body: JSON.stringify({ title: payload.title || payload.name, property_id: payload.propertyId || 0, frequency: payload.frequency || 'Monthly', next_date: Math.floor(new Date(payload.nextDate).getTime() / 1000) }) });
+  if (collection === 'feedback') return request(`/tickets/${payload.ticketId}/feedback`, { method: 'POST', body: JSON.stringify({ rating: payload.rating, comment: payload.comment || '' }) });
+  if (collection === 'meetings') return request(`/properties/${payload.propertyId}/enquiries`, { method: 'POST', body: JSON.stringify({ message: payload.notes || '', visit_date: payload.startsAt || '' }) });
+  return payload;
+}
+
+export async function updateRecord(collection, id, patch) {
+  invalidate();
+  if (collection === 'requests') {
+    const statusPatch = patch.status ? request(`/tickets/${id}`, { method: 'PATCH', body: JSON.stringify({ status: patch.status, manager_note: patch.manager_note || '' }) }) : null;
+    const ops = {};
+    if ('technicianId' in patch) ops.assignee_id = patch.technicianId || null;
+    if ('estimatedCost' in patch) ops.repair_cost_paise = Math.round(Number(patch.estimatedCost || 0) * 100);
+    if ('scheduledAt' in patch) ops.scheduled_at = patch.scheduledAt ? Math.floor(new Date(patch.scheduledAt).getTime() / 1000) : null;
+    if ('emergency' in patch) ops.emergency = Boolean(patch.emergency);
+    const opsPatch = Object.keys(ops).length ? request(`/tickets/${id}/operations`, { method: 'PATCH', body: JSON.stringify(ops) }) : null;
+    await Promise.all([statusPatch, opsPatch].filter(Boolean));
+    return patch;
+  }
+  if (collection === 'notifications') return request(`/notifications/${id}/read`, { method: 'PATCH', body: '{}' });
+  return patch;
+}
+
+export async function deleteRecord(collection, id) {
+  invalidate();
+  if (collection === 'notifications') return request('/notifications/read-all', { method: 'POST', body: '{}' });
+  return true;
+}
