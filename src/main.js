@@ -38,7 +38,7 @@ const badge = (text) => `<span class="status ${statusClass(text)}">${e(text || '
 const titleCase = (s='') => s.replace(/([A-Z])/g,' $1').replace(/^./,(c)=>c.toUpperCase());
 const brandGlyph = () => `<svg viewBox="0 0 36 36" aria-hidden="true" focusable="false"><path d="M6.5 16.2 18 7l11.5 9.2v13.3H6.5V16.2Z"/><path d="M12.2 29.5V17.8h11.6v11.7M4.5 29.5h27"/><path d="M25.4 12.7h2.8v3.1"/><circle cx="21.5" cy="23.5" r=".85" class="brand-glyph-detail"/></svg>`;
 
-async function init(){
+async function init({ forceWorkspace = false } = {}){
   let user = null;
   try { user = await provider.auth.currentUser(); } catch { user = null; }
   if(!user){
@@ -52,7 +52,12 @@ async function init(){
   localStorage.setItem('pm-profile-name', user.name || 'PropManager user');
   localStorage.setItem('pm-signup-email', user.email || '');
   const requested = location.hash.slice(1);
-  currentPage = requested && requested !== 'payment' ? requested : roleHome(currentRole);
+  if (forceWorkspace) {
+    currentPage = roleHome(currentRole);
+    if (location.hash !== `#${currentPage}`) history.replaceState(null, '', `#${currentPage}`);
+  } else {
+    currentPage = requested && requested !== 'payment' ? requested : roleHome(currentRole);
+  }
   db = { ...defaultDb };
   for (const key of Object.keys(defaultDb)) { try { db[key] = await provider.list(key); } catch { db[key] = []; } }
   if (db.orgs?.length) localStorage.setItem('pm-workspace-name', db.orgs[0].name);
@@ -323,7 +328,7 @@ root.addEventListener('submit',async(event)=>{
  if(kind==='payment-method'){localStorage.setItem('pm-payment-method',String(fd.get('method')||'UPI'));modalState=null;render();showToast('Preferred payment method saved in this browser preview.');return}
  if(kind==='meeting'){const meeting={id:`mt-${Date.now()}`,propertyId:String(fd.get('propertyId')),tenantId:db.tenants[0]?.id||null,requester:managerName(),type:String(fd.get('meetingType')),startsAt:new Date(fd.get('datetime')).toISOString(),notes:String(fd.get('notes')||'').trim(),status:'Requested',createdAt:new Date().toISOString()};await provider.create('meetings',meeting);modalState=null;await refresh();showToast('Your meeting request has been added to the workspace.');return}
  if(kind==='login'){
-  try{await provider.auth.login(String(fd.get('email')||''),String(fd.get('password')||''));await init();showToast(`Welcome back, ${managerFirst()}.`)}catch(err){showToast(err.message||'Sign in failed.','error')}return
+  try{await provider.auth.login(String(fd.get('email')||''),String(fd.get('password')||''));await init({ forceWorkspace: true });showToast(`Welcome back, ${managerFirst()}.`)}catch(err){showToast(err.message||'Sign in failed.','error')}return
  }
  if(kind==='signup'){
   const role=String(fd.get('role')||'Renter');
@@ -331,7 +336,7 @@ root.addEventListener('submit',async(event)=>{
   try{
    await provider.auth.register({name:String(fd.get('name')).trim(),email:String(fd.get('email')).trim(),password:String(fd.get('password')||''),role:role==='Owner'?'owner':'renter'});
    localStorage.setItem('pm-workspace-name',String(fd.get('workspace')||'My Workspace'));
-   await init();showToast(`Welcome to PropManager, ${managerFirst()}.`)
+   await init({ forceWorkspace: true });showToast(`Welcome to PropManager, ${managerFirst()}.`)
   }catch(err){showToast(err.message||'Could not create account.','error')}return
  }
  if(kind==='payment'){const methods=fd.getAll('paymentMethods');localStorage.setItem('pm-payment-methods',JSON.stringify(methods));finishSignup();return}

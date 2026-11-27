@@ -1,11 +1,12 @@
 // Vercel evaluates this file at build time, so the API origin can be supplied
 // as a project environment variable instead of being hard-coded in vercel.json.
-const apiOrigin = (process.env.API_ORIGIN || 'https://zappy.pythonanywhere.com').replace(/\/+$/, '');
+const apiOrigin = (process.env.API_ORIGIN || 'https://your-api-host.example').replace(/\/+$/, '');
 
 export const config = {
-  installCommand: 'npm --prefix frontend ci',
-  buildCommand: 'npm --prefix frontend run build',
-  outputDirectory: 'frontend/dist',
+  framework: 'vite',
+  installCommand: 'npm ci',
+  buildCommand: 'npm run build',
+  outputDirectory: 'dist',
   rewrites: [
     { source: '/api/:path*', destination: `${apiOrigin}/api/:path*` },
     { source: '/p/:path*', destination: '/index.html' },

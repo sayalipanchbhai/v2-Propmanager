@@ -1,114 +1,94 @@
 # Hosting and backup
 
-## Shape of the deployment
+## Recommended stack
 
-- **Frontend:** the Vite build is static and is published from `frontend/dist` on Vercel.
-- **API:** the Flask app runs on a Python host (the current demo uses PythonAnywhere) and owns the SQLite file.
-- **Browser:** talks only to the Vercel domain. `vercel.mjs` rewrites `/api/*` to the API host, so session cookies stay same-origin and no CORS setup is needed.
+- **Frontend:** Vercel, Vite static build from the repository root.
+- **API:** Flask behind Gunicorn on Render or Railway.
+- **Database:** Neon Postgres via `DATABASE_URL`.
 
-`vercel.mjs` replaces `vercel.json`: Vercel accepts only one configuration file, and the `.mjs` form lets the API origin come from an environment variable instead of being hard-coded.
+Neon hosts the database, not the Python app; the Flask API still needs a Python host. SQLite remains the local/test default.
 
-## Frontend on Vercel
+## 1. Neon Postgres
 
-1. Import the repository. Keep the **project root at the repository root** (not `frontend/`).
-2. The build settings come from `vercel.mjs`: install `npm --prefix frontend ci`, build `npm --prefix frontend run build`, publish `frontend/dist`.
-3. Add a project environment variable:
+1. Create a Neon project and database.
+2. Copy the **pooled** connection string. It looks like `postgresql://user:pass@host/db`.
+3. Set it as `DATABASE_URL` on the API host. Do not paste credentials into chat or commit them.
+4. The app adds `sslmode=require` if the URL does not already specify it, and creates the schema on first boot through `init_db()`.
+5. Neon's free tier autosuspends, so expect cold starts; use the pooled URL, not the direct one.
 
+Migrating existing SQLite rows is not automatic. For a fresh hosted deployment there is nothing to migrate. For an existing SQLite database, use the staged plan in `docs/OPERATIONS.md`.
+
+## 2. API on Render
+
+`render.yaml` in the repository root defines:
+
+- a Python web service running `gunicorn "backend.app:app" --bind 0.0.0.0:$PORT --workers 2 --timeout 120`
+- a monthly cron job running `python -m flask --app backend.app generate-commissions`
+- `COOKIE_SECURE=true`
+- `DATABASE_URL` as a secret env var (fill it in the Render dashboard)
+
+Steps:
+
+1. Create a Render Blueprint from the repository.
+2. Fill the `DATABASE_URL` secret with the Neon pooled URL.
+3. Deploy. Check `/api/health/ready` returns `{"status":"ready"}`.
+
+## 3. API on Railway
+
+`railway.json` and `Procfile` are included. Create a Railway service from the repository, set `DATABASE_URL` and `COOKIE_SECURE=true`, and Railway will start Gunicorn using the configured command. Schedule commission generation with Railway Cron or an external scheduler.
+
+## 4. Frontend on Vercel
+
+`vercel.mjs` is the project config:
+
+- framework: Vite
+- build: `npm run build`
+- output: `dist`
+- `/api/:path*` rewritten to `API_ORIGIN`
+- `/p/:path*` rewritten to `index.html` for public property pages
+- security headers on all responses
+
+Steps:
+
+1. Import the repo into Vercel. Keep the **project root at the repository root**.
+2. Set the project env var:
    ```text
-   API_ORIGIN=https://your-api-host.example
+   API_ORIGIN=https://your-render-or-railway-host
    ```
+   Origin only — no trailing slash and no `/api` suffix.
+3. Deploy and verify `https://<your-site>/api/health`.
 
-   Use the origin only — no trailing slash and no `/api` suffix. The default in `vercel.mjs` is the existing demo host, so set this explicitly for your own deployment.
-4. Redeploy, then check `https://<your-site>/api/health`. It should return `{"status":"ok"}`.
+## 5. Environment variables
 
-## API host
+| Variable | Where | Purpose |
+| --- | --- | --- |
+| `API_ORIGIN` | Vercel | Hosted API origin for the `/api/*` rewrite |
+| `DATABASE_URL` | Render/Railway | Neon pooled Postgres connection string |
+| `COOKIE_SECURE` | Render/Railway | Set to `true` in HTTPS deployments |
+| `VITE_API_PROXY_TARGET` | local frontend | Optional local proxy override; defaults to `http://127.0.0.1:5000` |
+| `VITE_DATA_MODE` | local frontend | `demo` uses browser-local sample data; default `api` uses Flask |
 
-Run the Flask app with Python 3.10+ and `backend/requirements.txt`. A PythonAnywhere-style WSGI entrypoint looks like this:
+## Cookies and CORS
 
-```python
-import os
-import sys
-from pathlib import Path
+Keep `/api/*` as a Vercel rewrite. The browser then talks only to the Vercel domain, so `HttpOnly` + `SameSite=Lax` cookies and CSRF work without CORS configuration. If you call the API host directly from the browser instead, you need `SameSite=None; Secure` and explicit credentialed CORS.
 
-ROOT = Path("/home/<user>/propmanager")
-sys.path.insert(0, str(ROOT))
-os.environ.setdefault("DATABASE_PATH", str(ROOT / "backend/instance/propmanager.sqlite3"))
-os.environ["COOKIE_SECURE"] = "true"
+## Backups and jobs
 
-from backend.app import app
-```
+- SQLite `backup`/`restore` CLI commands are disabled in Postgres mode. Use Neon point-in-time recovery or scheduled `pg_dump`.
+- Commission generation is idempotent; run it monthly through the Render cron or Railway Cron.
+- Do not seed demo data in a production database. `seed-demo` refuses hosted databases unless `--force` is passed.
 
-Deployment checklist:
+## Alternative: Vercel + PythonAnywhere + SQLite
 
-- `COOKIE_SECURE=true` and HTTPS only. The application default is now `true`; local HTTP development must opt out explicitly.
-- `DATABASE_PATH` must point at a writable, persistent location. The SQLite file is the only durable store; nothing else should hold application state.
-- Create the broker account outside public registration:
+For a low-effort demo, run Flask on PythonAnywhere with a persistent SQLite file and point Vercel's `API_ORIGIN` at it. This is fine for an OJT demo but not for multi-user production: one-writer file, no managed recovery, and PythonAnywhere free tier may restrict outbound connections to Neon.
 
-  ```sh
-  python -m flask --app backend.app create-broker
-  ```
-
-- Schedule the monthly ledger job (PythonAnywhere scheduled tasks, cron, etc.):
-
-  ```sh
-  python -m flask --app backend.app generate-commissions
-  ```
-
-  The endpoint `POST /api/commissions/generate` is broker-only and idempotent, but a scheduler makes catch-up reliable. `GET /api/commissions` also catches up the current month.
-- Do not expose the API host's other pages to end users; `/api/*` through the Vercel rewrite is the supported path.
-
-## Hosted Postgres (Neon)
-
-The app supports two database modes:
-
-- **Local demo:** no `DATABASE_URL`; uses the SQLite file at `DATABASE_PATH`. This is what the tests and `seed-demo` use.
-- **Hosted:** set `DATABASE_URL` to a Postgres connection string (for example a Neon pooled URL). The app then uses `psycopg` instead of SQLite and forces `sslmode=require` when the URL does not already specify it.
-
-Deployment notes for Neon:
-
-1. Install `backend/requirements.txt` — it now includes `psycopg[binary]`.
-2. Set `DATABASE_URL` in the Flask host environment. Do **not** paste credentials into chat or commit them.
-3. Keep `COOKIE_SECURE=true` and serve everything over HTTPS. Vercel should rewrite `/api/*` to this host via `API_ORIGIN` so session cookies stay same-origin.
-4. On first boot the app creates the schema with Postgres-compatible DDL. Migrating existing SQLite rows is **not** automatic — use a one-time export/import or the plan in `docs/OPERATIONS.md`.
-5. Use Neon's pooled connection string. The app opens a connection per request rather than holding one globally, which suits serverless Postgres cold starts.
-6. SQLite `backup` and `restore` CLI commands are disabled in Postgres mode. Use Neon point-in-time recovery or `pg_dump`/`pg_restore`, and keep taking scheduled off-host copies.
-
-## Demo data
-
-For presentations, seed a **local** database with sample users, listings, units, rentals, issues, notifications, commission entries and a sample organization with team members, terms and leads:
+## Local development
 
 ```sh
-python -m flask --app backend.app seed-demo
-python -m flask --app backend.app seed-demo --reset
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r backend/requirements-dev.txt
+npm install
+COOKIE_SECURE=false .venv/bin/python -m flask --app backend.app run
+npm run dev
 ```
-
-All demo accounts use the password `DemoPass123!`; see `docs/FEATURE_SCRIPT.md` for the walkthrough. The command refuses a hosted database where `COOKIE_SECURE=true` unless `--force` is passed, and it is idempotent so it cannot double-seed a database. Demo users are identifiable by `@propmanager.demo` email addresses and a "Demo data" badge appears in their workspace.
-
-## Backups
-
-Use the CLI commands; they use SQLite's online backup API, which is consistent even while the app is running. Do not copy the live database file with `cp` while writes are happening.
-
-```sh
-# Timestamped backup next to the database
-python -m flask --app backend.app backup
-
-# Explicit destination
-python -m flask --app backend.app backup --output /secure/backup/propmanager-2026-11-26.sqlite3
-
-# Restore (integrity-checked before it replaces the live database)
-python -m flask --app backend.app restore /secure/backup/propmanager-2026-11-26.sqlite3 --yes
-```
-
-Operational guidance:
-
-- Schedule a daily backup on the API host and copy the files somewhere off-host.
-- Retain at least 7 daily and 4 weekly backups, and **test a restore** on a separate machine or path regularly. An untested backup is not a backup.
-- Backups contain Argon2id password hashes, hashed session tokens, and personal rental data. Encrypt them at rest and restrict access.
-- SQLite file-at-rest encryption is still not configured in this prototype. Decide on encrypted storage or a managed database before storing sensitive production data.
-- Restoring replaces the live database; the CLI checks `PRAGMA integrity_check` first and prompts for confirmation unless `--yes` is passed. Stop the API process before a restore so no open connection writes to the file being replaced.
-
-## Known limits
-
-- Single-process SQLite: fine for an OJT demo, not for multiple concurrent workers or high write volume.
-- No email verification, password reset, MFA, payments, or hosted identity service. See the PRD non-goals.
-- The rewrite assumes the API host is reachable over HTTPS and that no `Domain` attribute is added to cookies.
