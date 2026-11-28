@@ -185,6 +185,13 @@ class PgRow(dict):
         return super().__getitem__(key)
 
 
+def pg_row_factory(cursor):
+    names = [column.name for column in cursor.description]
+    def make_row(values):
+        return PgRow(zip(names, values))
+    return make_row
+
+
 class PostgresCursor:
     """Delegates to psycopg's cursor and adds sqlite3-style lastrowid."""
 
@@ -212,7 +219,7 @@ class PostgresConnection:
     """Small sqlite3-shaped wrapper so route code stays database-agnostic."""
 
     def __init__(self, dsn):
-        self.raw = psycopg.connect(pg_dsn(dsn), row_factory=PgRow)
+        self.raw = psycopg.connect(pg_dsn(dsn), row_factory=pg_row_factory)
         self.cursor = PostgresCursor(self.raw.cursor())
 
     def execute(self, sql, params=()):
