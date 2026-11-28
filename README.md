@@ -22,6 +22,16 @@ v2-Propmanager-main/
 └── .env.example
 ```
 
+## Tech stack
+
+- **Frontend:** vanilla JavaScript ES modules, Vite 6, custom CSS design system, Leaflet + OpenStreetMap maps. No heavy framework in the final build.
+- **Adapter:** `src/services/backendAdapter.js` maps API responses to the UI view models and maps UI actions back to endpoints.
+- **Backend:** Flask 3 + Python 3.12 behind Gunicorn; raw SQL with a SQLite/Postgres compatibility layer.
+- **Data:** SQLite locally and for tests; Postgres via `DATABASE_URL` and psycopg 3 for hosted Neon deployments.
+- **Security:** Argon2id, server-side opaque sessions, SHA-256 token hashes, HttpOnly/SameSite/Secure cookies, CSRF, RBAC, login throttling, security headers.
+- **Infrastructure:** Vercel frontend, Render/Railway API, Neon Postgres, GitHub Actions, `vercel.mjs`, `render.yaml`, `Procfile`, `railway.json`.
+- **Verification:** 33 pytest tests, Vite production build, browser smoke checks for broker, owner and renter.
+
 ## Run locally
 
 Requirements: Node.js and Python 3.10+.
