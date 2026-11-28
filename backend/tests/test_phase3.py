@@ -13,6 +13,13 @@ def test_postgres_translation_helpers_are_portable():
     assert "strftime" in auth_app.month_expression("a.created_at")
 
 
+def test_postgres_cursor_is_iterable():
+    class Raw:
+        def __iter__(self): return iter([{"id": 1}, {"id": 2}])
+    wrapper = auth_app.PostgresCursor(Raw())
+    assert [row["id"] for row in wrapper] == [1, 2]
+
+
 def test_postgres_row_factory_handles_ddl_without_description():
     class Cursor:
         description = None
