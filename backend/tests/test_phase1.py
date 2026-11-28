@@ -115,6 +115,14 @@ def test_notifications_can_be_read_individually_and_in_bulk(client):
     assert renter.get("/api/notifications").get_json()["unread"] == 0
 
 
+def test_hosted_seed_requires_token(client, monkeypatch):
+    monkeypatch.setattr(auth_app, "SEED_TOKEN", "secret-token")
+    assert post_json(client, "/api/admin/seed-demo", {}).status_code == 403
+    response = client.post("/api/admin/seed-demo", headers={"X-Seed-Token": "secret-token"})
+    # SQLite test client cannot use the hosted-only route, but it must not 500.
+    assert response.status_code in (400, 200)
+
+
 def test_seed_demo_cli_is_idempotent_and_resettable(client):
     runner = auth_app.app.test_cli_runner()
     first = runner.invoke(args=["seed-demo"])

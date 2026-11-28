@@ -2690,14 +2690,11 @@ STOCK_IMAGES = (
 )
 
 
-@app.cli.command("seed-demo")
-@click.option("--reset", is_flag=True, help="Remove existing demo records before seeding.")
-@click.option("--force", is_flag=True, help="Allow seeding when COOKIE_SECURE=true (hosted database).")
-def seed_demo(reset, force):
+def run_seed(reset=False, force=False, echo=print):
     """Create demo users, stock-image listings, rentals, issues and notifications."""
     init_db()
     if COOKIE_SECURE and not force:
-        raise click.ClickException("Refusing to seed a hosted database. Set COOKIE_SECURE=false locally or pass --force.")
+        raise RuntimeError("Refusing to seed a hosted database. Set COOKIE_SECURE=false locally or pass --force.")
     now = int(time.time())
     day, hour = 86400, 3600
 
@@ -2906,9 +2903,34 @@ def seed_demo(reset, force):
         rows = db.execute("SELECT id FROM commission_cycles ORDER BY id LIMIT 3").fetchall()
         if rows: db.execute("UPDATE commission_cycles SET status='Paid' WHERE id=?", (rows[0]["id"],))
         if len(rows) > 1: db.execute("UPDATE commission_cycles SET status='Waived' WHERE id=?", (rows[1]["id"],))
-    click.echo("Demo data seeded. Accounts:")
+    echo("Demo data seeded. Accounts:")
     for key, email in DEMO_EMAILS.items():
-        click.echo(f"  {key:9s} {email}  /  {DEMO_PASSWORDS[email]}")
+        echo(f"  {key:9s} {email}  /  {DEMO_PASSWORDS[email]}")
+
+
+SEED_TOKEN = os.environ.get("SEED_TOKEN", "").strip()
+
+
+@app.post("/api/admin/seed-demo")
+def hosted_seed():
+    """One-time hosted seeding, guarded by SEED_TOKEN. Keep the route if you want re-seeds."""
+    if not SEED_TOKEN or request.headers.get("X-Seed-Token") != SEED_TOKEN:
+        return api_error("Not allowed.", 403)
+    if not USING_POSTGRES:
+        return api_error("Hosted seed is for Postgres only.", 400)
+    try:
+        run_seed(reset=True, force=True, echo=lambda *_args, **_kwargs: None)
+    except Exception as exc:
+        return api_error(f"Seed failed: {exc}", 500)
+    return jsonify(status="seeded")
+
+
+@app.cli.command("seed-demo")
+@click.option("--reset", is_flag=True, help="Remove existing demo records before seeding.")
+@click.option("--force", is_flag=True, help="Allow seeding when COOKIE_SECURE=true (hosted database).")
+def seed_demo(reset, force):
+    """CLI wrapper around run_seed."""
+    run_seed(reset=reset, force=force, echo=click.echo)
 
 
 @app.cli.command("backup")
