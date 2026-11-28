@@ -2439,12 +2439,12 @@ def list_tickets():
     user, error = need_role("renter", "owner", "broker")
     if error: return error
     query = """SELECT t.*, p.title property_title, p.address, p.org_id, r.name renter_name, o.id owner_id,
-               (SELECT COUNT(*) FROM maintenance_tickets similar WHERE similar.id != t.id
-                AND similar.property_id=t.property_id AND similar.category=t.category
-                AND similar.status NOT IN ('Resolved','Skipped')) AS similar_issue_count,
-               (SELECT COUNT(DISTINCT similar.renter_id) FROM maintenance_tickets similar WHERE similar.id != t.id
-                AND similar.property_id=t.property_id AND similar.category=t.category
-                AND similar.status NOT IN ('Resolved','Skipped')) AS similar_resident_count
+               (SELECT COUNT(*) FROM maintenance_tickets s WHERE s.id != t.id
+                AND s.property_id=t.property_id AND s.category=t.category
+                AND s.status NOT IN ('Resolved','Skipped')) AS similar_issue_count,
+               (SELECT COUNT(DISTINCT s.renter_id) FROM maintenance_tickets s WHERE s.id != t.id
+                AND s.property_id=t.property_id AND s.category=t.category
+                AND s.status NOT IN ('Resolved','Skipped')) AS similar_resident_count
                FROM maintenance_tickets t JOIN properties p ON p.id=t.property_id
                JOIN users r ON r.id=t.renter_id JOIN users o ON o.id=p.owner_id"""
     conditions, params = [], []
