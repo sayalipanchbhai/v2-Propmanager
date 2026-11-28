@@ -176,6 +176,15 @@ def ai_assistant(message, user, db):
     return {"reply": reply or "Opened the closest matching screen.", "command": command, "source": "ai"}
 
 
+class PgRow(dict):
+    """Dict row that also supports integer indexing like sqlite3.Row."""
+
+    def __getitem__(self, key):
+        if isinstance(key, int):
+            return list(self.values())[key]
+        return super().__getitem__(key)
+
+
 class PostgresCursor:
     """Delegates to psycopg's cursor and adds sqlite3-style lastrowid."""
 
@@ -203,7 +212,7 @@ class PostgresConnection:
     """Small sqlite3-shaped wrapper so route code stays database-agnostic."""
 
     def __init__(self, dsn):
-        self.raw = psycopg.connect(pg_dsn(dsn), row_factory=dict_row)
+        self.raw = psycopg.connect(pg_dsn(dsn), row_factory=PgRow)
         self.cursor = PostgresCursor(self.raw.cursor())
 
     def execute(self, sql, params=()):
