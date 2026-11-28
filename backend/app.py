@@ -70,7 +70,7 @@ def pg_sql(sql):
             in_string = not in_string
         elif ch == "?" and not in_string:
             out.append("%s")
-        elif ch == "%" and not in_string and not (i + 1 < len(sql) and sql[i + 1] == "s"):
+        elif ch == "%":
             out.append("%%")
         else:
             out.append(ch)
