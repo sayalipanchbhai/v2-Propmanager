@@ -1,15 +1,15 @@
 # PropManager Feature Script
 
 **Purpose:** 3–4 minute walkthrough of the brokerage MVP and its three role-based views.  
-**Setup:** From the repository root run `COOKIE_SECURE=false python -m flask --app backend.app seed-demo`, start Flask and the Vite dev server (`npm run dev`), then sign in with any demo account below. The demo uses the v2 visual redesign connected to the real Flask API. Password for all demo accounts: `DemoPass123!`.
+**Setup:** From the repository root run `COOKIE_SECURE=false python -m flask --app backend.app seed-demo`, start Flask and the Vite dev server (`npm run dev`), then sign in with any demo account below. The demo uses the v2 visual redesign connected to the real Flask API. Use the one-click demo buttons on the sign-in page.
 
-| Role | Email |
-| --- | --- |
-| Broker / Manager | `broker@propmanager.demo` |
-| Owner | `owner@propmanager.demo` |
-| Renter A | `renter-a@propmanager.demo` |
-| Renter B | `renter-b@propmanager.demo` |
-| Renter C | `renter-c@propmanager.demo` |
+| Persona | Email | Password |
+| --- | --- | --- |
+| Broker — Asha | `asha.broker@propmanager.demo` | `BrokerDemo@2026` |
+| Owner — Rohan | `rohan.owner@propmanager.demo` | `OwnerDemo@2026` |
+| Renter A — Meera | `meera.renter@propmanager.demo` | `RenterDemo@2026` |
+| Renter B — Arjun | `arjun.renter@propmanager.demo` | `RenterDemo@2026` |
+| Renter C — Tara | `tara.renter@propmanager.demo` | `RenterDemo@2026` |
 
 The sample data includes eight stock-image listings across apartments, PG/hostel rooms and offices, unit-level inventory, four accepted rentals, applications in Pending/Declined states, nine realistic issues across all four statuses, notifications and two months of commission entries.
 
@@ -19,7 +19,7 @@ The sample data includes eight stock-image listings across apartments, PG/hostel
 
 ## Owner view — 45 seconds
 
-Sign in as `owner@propmanager.demo`.
+Sign in as `rohan.owner@propmanager.demo`.
 
 "As an owner, I can see my portfolio at a glance. My Listings has search and filters by location, type, rent and availability. Opening a listing shows its stock photo and every unit or room with its status — one apartment has four flats with one already rented, and the PG has six rooms, so the same workflow covers an apartment building, a hostel or an office floor.
 
@@ -33,17 +33,17 @@ Still signed in as the owner, open **Organizations**.
 
 ## Renter view — 60 seconds
 
-Sign in as `renter-a@propmanager.demo`.
+Sign in as `meera.renter@propmanager.demo`.
 
 "As a renter, Browse Homes has filters and a detail drawer with photos and units. I have one accepted rental at Lavender Apartments and a pending second application. Opening the application timeline shows when I applied and when the owner accepted.
 
 In My Issues I can report a problem for my active rental and choose a category and importance. I already have a plumbing issue pending and a lift issue in progress with a broker note. The status history button shows every change in plain language, and the Commission page shows my monthly 10% ledger entry. No payment is collected here."
 
-Sign in as `renter-b@propmanager.demo` and `renter-c@propmanager.demo` to show two different residents reporting plumbing problems at the same PG — the broker queue uses those as decision support.
+Sign in as `arjun.renter@propmanager.demo` and `tara.renter@propmanager.demo` to show two different residents reporting plumbing problems at the same PG — the broker queue uses those as decision support.
 
 ## Broker / Manager view — 60 seconds
 
-Sign in as `broker@propmanager.demo`.
+Sign in as `asha.broker@propmanager.demo`.
 
 "As a broker, I use one operations dashboard. The Priority Queue ranks open issues by importance, then resident impact, then how long they have been open. Each row shows similar open reports and the number of distinct residents behind them, plus elapsed time — these guide my decision, but the system never auto-approves, auto-delays or scores an issue.
 

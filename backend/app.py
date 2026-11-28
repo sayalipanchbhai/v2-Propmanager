@@ -2653,13 +2653,19 @@ def generate_commissions_command(month):
     click.echo(f"Generated {count} commission entries for {month}.")
 
 
-DEMO_PASSWORD = "DemoPass123!"
 DEMO_EMAILS = {
-    "broker": "broker@propmanager.demo",
-    "owner": "owner@propmanager.demo",
-    "renter_a": "renter-a@propmanager.demo",
-    "renter_b": "renter-b@propmanager.demo",
-    "renter_c": "renter-c@propmanager.demo",
+    "broker": "asha.broker@propmanager.demo",
+    "owner": "rohan.owner@propmanager.demo",
+    "renter_a": "meera.renter@propmanager.demo",
+    "renter_b": "arjun.renter@propmanager.demo",
+    "renter_c": "tara.renter@propmanager.demo",
+}
+DEMO_PASSWORDS = {
+    DEMO_EMAILS["broker"]: "BrokerDemo@2026",
+    DEMO_EMAILS["owner"]: "OwnerDemo@2026",
+    DEMO_EMAILS["renter_a"]: "RenterDemo@2026",
+    DEMO_EMAILS["renter_b"]: "RenterDemo@2026",
+    DEMO_EMAILS["renter_c"]: "RenterDemo@2026",
 }
 STOCK_IMAGES = (
     "https://images.unsplash.com/photo-1560448204-e02f11c3d0e2?auto=format&fit=crop&w=900&q=80",
@@ -2686,7 +2692,7 @@ def seed_demo(reset, force):
 
     def add_user(email, name, role):
         cursor = db.execute("INSERT INTO users(email,name,role,password_hash,created_at) VALUES(?,?,?,?,?)",
-                            (email, name, role, hasher.hash(DEMO_PASSWORD), now - 60 * day))
+                            (email, name, role, hasher.hash(DEMO_PASSWORDS[email]), now - 60 * day))
         return cursor.lastrowid
 
     def add_property(title, property_type, address, rent, units, image_index, status="Available"):
@@ -2889,8 +2895,9 @@ def seed_demo(reset, force):
         rows = db.execute("SELECT id FROM commission_cycles ORDER BY id LIMIT 3").fetchall()
         if rows: db.execute("UPDATE commission_cycles SET status='Paid' WHERE id=?", (rows[0]["id"],))
         if len(rows) > 1: db.execute("UPDATE commission_cycles SET status='Waived' WHERE id=?", (rows[1]["id"],))
-    click.echo("Demo data seeded. Sign in with any @propmanager.demo account using " + DEMO_PASSWORD + ".")
-    click.echo("Broker: " + DEMO_EMAILS["broker"] + " | Owner: " + DEMO_EMAILS["owner"] + " | Renters: renter-a/b/c@propmanager.demo")
+    click.echo("Demo data seeded. Accounts:")
+    for key, email in DEMO_EMAILS.items():
+        click.echo(f"  {key:9s} {email}  /  {DEMO_PASSWORDS[email]}")
 
 
 @app.cli.command("backup")

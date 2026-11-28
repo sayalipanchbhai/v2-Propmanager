@@ -123,6 +123,8 @@ def test_seed_demo_cli_is_idempotent_and_resettable(client):
         assert db.execute("SELECT COUNT(*) FROM properties").fetchone()[0] == 8
         assert db.execute("SELECT COUNT(*) FROM maintenance_tickets").fetchone()[0] >= 8
         assert db.execute("SELECT COUNT(*) FROM notifications").fetchone()[0] >= 5
+    assert login(auth_app.app.test_client(), auth_app.DEMO_EMAILS["owner"],
+                 auth_app.DEMO_PASSWORDS[auth_app.DEMO_EMAILS["owner"]]).status_code == 200
 
     again = runner.invoke(args=["seed-demo"])
     assert again.exit_code != 0

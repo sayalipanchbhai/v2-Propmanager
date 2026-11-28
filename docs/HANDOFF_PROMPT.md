@@ -54,8 +54,7 @@ Positioning lines to use:
 
 ## Demo credentials to mention only if asked
 
-Password for all: DemoPass123!
-broker@propmanager.demo, owner@propmanager.demo, renter-a@propmanager.demo.
+Broker: asha.broker@propmanager.demo / BrokerDemo@2026. Owner: rohan.owner@propmanager.demo / OwnerDemo@2026. Renters: meera.renter@, arjun.renter@, tara.renter@propmanager.demo / RenterDemo@2026. One-click buttons are on the sign-in page.
 
 ## Tone and constraints
 

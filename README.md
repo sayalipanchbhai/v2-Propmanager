@@ -68,13 +68,17 @@ COOKIE_SECURE=false .venv/bin/python -m flask --app backend.app seed-demo
 # or --reset to recreate it
 ```
 
-Demo password for every seeded account: `DemoPass123!`
+Named demo accounts with one-click logins on the sign-in page:
 
-| Role | Email |
-| --- | --- |
-| Broker | `broker@propmanager.demo` |
-| Owner | `owner@propmanager.demo` |
-| Renter | `renter-a@propmanager.demo`, `renter-b@propmanager.demo`, `renter-c@propmanager.demo` |
+| Persona | Email | Password |
+| --- | --- | --- |
+| Broker — Asha Mehta | `asha.broker@propmanager.demo` | `BrokerDemo@2026` |
+| Owner — Rohan Kapoor | `rohan.owner@propmanager.demo` | `OwnerDemo@2026` |
+| Renter A — Meera Iyer | `meera.renter@propmanager.demo` | `RenterDemo@2026` |
+| Renter B — Arjun Nair | `arjun.renter@propmanager.demo` | `RenterDemo@2026` |
+| Renter C — Tara Deshmukh | `tara.renter@propmanager.demo` | `RenterDemo@2026` |
+
+See `docs/DEMO_ACCOUNTS.md` for what each persona showcases.
 
 ## Frontend-to-backend adapter
 
