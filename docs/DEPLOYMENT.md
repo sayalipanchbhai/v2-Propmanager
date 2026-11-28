@@ -1,94 +1,129 @@
-# Hosting and backup
+# Hosting, deployment and backup
 
-## Recommended stack
+PropManager is hosted entirely on Vercel: the Vite frontend is served as a static
+site and the Flask API runs as a Python serverless function, both on the same
+domain. PostgreSQL (Neon) is the only hosted database. SQLite remains the
+local/test default because Vercel's filesystem is read-only.
 
-- **Frontend:** Vercel, Vite static build from the repository root.
-- **API:** Flask behind Gunicorn on Render or Railway.
-- **Database:** Neon Postgres via `DATABASE_URL`.
+## Architecture
 
-Neon hosts the database, not the Python app; the Flask API still needs a Python host. SQLite remains the local/test default.
+```text
+browser  ──>  https://<project>.vercel.app
+                 ├── /                 static Vite build (dist/)
+                 ├── /p/:id            rewritten to index.html (public pages)
+                 └── /api/:path*       rewritten to /api/index
+                                          └── Flask app (api/index.py -> backend.app)
+                                                 └── Neon Postgres via DATABASE_URL
+```
 
-## 1. Neon Postgres
+Because `/api/*` is same-origin, `HttpOnly` + `SameSite=Lax` session cookies
+and CSRF tokens work without CORS configuration. `COOKIE_SECURE=true` is set in
+production so cookies are only sent over HTTPS.
 
-1. Create a Neon project and database.
-2. Copy the **pooled** connection string. It looks like `postgresql://user:pass@host/db`.
-3. Set it as `DATABASE_URL` on the API host. Do not paste credentials into chat or commit them.
-4. The app adds `sslmode=require` if the URL does not already specify it, and creates the schema on first boot through `init_db()`.
-5. Neon's free tier autosuspends, so expect cold starts; use the pooled URL, not the direct one.
+## Repository files used by Vercel
 
-Migrating existing SQLite rows is not automatic. For a fresh hosted deployment there is nothing to migrate. For an existing SQLite database, use the staged plan in `docs/OPERATIONS.md`.
+| File | Purpose |
+| --- | --- |
+| `vercel.json` | Build settings, `/api/*` and `/p/*` rewrites, security headers |
+| `api/index.py` | Python function entrypoint; exports the Flask `app` |
+| `api/requirements.txt` | Python dependencies installed by Vercel's Python builder |
+| `.vercelignore` | Excludes local artifacts (venv, caches, SQLite, docs, node_modules) |
 
-## 2. API on Render
+`api/index.py` prepends the repository root to `sys.path` and imports
+`backend.app:app`, so the Flask application stays in one place for both local
+and hosted runs.
 
-`render.yaml` in the repository root defines:
+## Vercel project settings
 
-- a Python web service running `gunicorn "backend.app:app" --bind 0.0.0.0:$PORT --workers 2 --timeout 120`
-- a monthly cron job running `python -m flask --app backend.app generate-commissions`
-- `COOKIE_SECURE=true`
-- `DATABASE_URL` as a secret env var (fill it in the Render dashboard)
+Import the repository with these settings (they can be set in the dashboard or
+via the CLI; `vercel.json` declares the same build values):
 
-Steps:
+- **Root directory:** repository root (leave unset)
+- **Framework:** Other / no framework (do **not** select Flask — that would set
+  the root directory to `backend/` and break the Vite build)
+- **Install command:** `npm ci`
+- **Build command:** `npm run build`
+- **Output directory:** `dist`
 
-1. Create a Render Blueprint from the repository.
-2. Fill the `DATABASE_URL` secret with the Neon pooled URL.
-3. Deploy. Check `/api/health/ready` returns `{"status":"ready"}`.
+Vercel detects `api/index.py`, installs `api/requirements.txt`, and emits a
+Python function at `/api/index`. `vercel.json` rewrites all `/api/:path*`
+requests to that function, so Flask routes are reachable at their normal paths.
 
-## 3. API on Railway
+## Environment variables
 
-`railway.json` and `Procfile` are included. Create a Railway service from the repository, set `DATABASE_URL` and `COOKIE_SECURE=true`, and Railway will start Gunicorn using the configured command. Schedule commission generation with Railway Cron or an external scheduler.
+Set these in the Vercel project (Production, and Preview/Development as needed).
+Secrets must not be committed or pasted into chat.
 
-## 4. Frontend on Vercel
+| Variable | Purpose |
+| --- | --- |
+| `DATABASE_URL` | Neon **pooled** Postgres connection string. Required in production; the app adds `sslmode=require` and creates the schema on first boot. |
+| `COOKIE_SECURE` | `true` in production so session cookies are Secure. |
+| `SEED_TOKEN` | Optional secret guarding the one-time hosted seed endpoint. See below. |
+| `AI_API_URL` | Optional OpenAI-compatible chat endpoint; defaults to OpenAI. |
+| `AI_API_KEY` | Optional secret key, server-side only. Empty means the rule-based fallback is used. |
+| `AI_MODEL` | Optional model name, default `gpt-4o-mini`. |
+| `AI_TIMEOUT` | Optional request timeout in seconds, default `8`. |
 
-`vercel.mjs` is the project config:
+Local-only frontend variables live in `.env`: `VITE_API_PROXY_TARGET`
+(default `http://127.0.0.1:5000`) and `VITE_DATA_MODE` (`api` or `demo`).
 
-- framework: Vite
-- build: `npm run build`
-- output: `dist`
-- `/api/:path*` rewritten to `API_ORIGIN`
-- `/p/:path*` rewritten to `index.html` for public property pages
-- security headers on all responses
+## Deploying
 
-Steps:
+```sh
+# link once, then deploy
+vercel link
+vercel deploy --prod --yes
+```
 
-1. Import the repo into Vercel. Keep the **project root at the repository root**.
-2. Set the project env var:
-   ```text
-   API_ORIGIN=https://your-render-or-railway-host
-   ```
-   Origin only — no trailing slash and no `/api` suffix.
-3. Deploy and verify `https://<your-site>/api/health`.
+With Deployment Protection enabled, use `vercel curl` (which adds the bypass
+header) instead of plain `curl` to verify:
 
-## 5. Environment variables
+```sh
+vercel curl /api/health
+vercel curl /api/health/ready
+vercel curl /api/auth/me          # 401 JSON when signed out
+vercel curl /                     # Vite HTML
+vercel curl /p/12                 # public property page HTML
+```
 
-| Variable | Where | Purpose |
-| --- | --- | --- |
-| `API_ORIGIN` | Vercel | Hosted API origin for the `/api/*` rewrite |
-| `DATABASE_URL` | Render/Railway | Neon pooled Postgres connection string |
-| `COOKIE_SECURE` | Render/Railway | Set to `true` in HTTPS deployments |
-| `VITE_API_PROXY_TARGET` | local frontend | Optional local proxy override; defaults to `http://127.0.0.1:5000` |
-| `VITE_DATA_MODE` | local frontend | `demo` uses browser-local sample data; default `api` uses Flask |
-| `AI_API_URL` | API host | OpenAI-compatible chat endpoint; defaults to OpenAI |
-| `AI_API_KEY` | API host | Secret key, server-side only. Leave empty for deterministic fallback |
-| `AI_MODEL` | API host | Model name, default `gpt-4o-mini` |
-| `AI_TIMEOUT` | API host | Request timeout in seconds, default `8` |
+Expected responses:
 
-Never expose `AI_API_KEY` to the browser. The frontend calls `/api/assistant`, `/api/ai/suggest-ticket` and `/api/tickets/{id}/ai-summary`; the Flask server holds the key and enforces role checks. If the AI call fails or no key is configured, the app uses its built-in rule-based fallback so local development still works.
+- `/api/health` → `{"status":"ok"}`
+- `/api/health/ready` → `{"status":"ready"}` (confirms `DATABASE_URL` works)
+- `/api/auth/me` when signed out → `{"error":"Sign in to continue."}`
 
-## Cookies and CORS
+To inspect runtime errors:
 
-Keep `/api/*` as a Vercel rewrite. The browser then talks only to the Vercel domain, so `HttpOnly` + `SameSite=Lax` cookies and CSRF work without CORS configuration. If you call the API host directly from the browser instead, you need `SameSite=None; Secure` and explicit credentialed CORS.
+```sh
+vercel logs
+```
 
-## Backups and jobs
+## Seeding hosted demo data
 
-- SQLite `backup`/`restore` CLI commands are disabled in Postgres mode. Use Neon point-in-time recovery or scheduled `pg_dump`.
-- Commission generation is idempotent; run it monthly through the Render cron or Railway Cron.
-- Do not seed demo data in a production database. `seed-demo` refuses hosted databases unless `--force` is passed.
+The local `seed-demo` CLI deliberately refuses to run when `COOKIE_SECURE=true`.
+For a hosted database, set `SEED_TOKEN` and call the guarded endpoint once:
 
-## Alternative: Vercel + PythonAnywhere + SQLite
+```sh
+vercel curl /api/admin/seed-demo -- --silent -X POST -H "X-Seed-Token: $SEED_TOKEN"
+```
 
-For a low-effort demo, run Flask on PythonAnywhere with a persistent SQLite file and point Vercel's `API_ORIGIN` at it. This is fine for an OJT demo but not for multi-user production: one-writer file, no managed recovery, and PythonAnywhere free tier may restrict outbound connections to Neon.
+This resets and recreates the named demo personas. Do not leave seeding open
+without `SEED_TOKEN`; the route returns 403 when the token is missing or wrong.
+For a real production database, prefer not to seed demo records at all.
+
+## Backups and scheduled jobs
+
+- SQLite `backup`/`restore` CLI commands are disabled in Postgres mode. Use
+  Neon point-in-time recovery or scheduled `pg_dump` instead.
+- Commission generation is idempotent. Run `POST /api/commissions/generate`
+  from an authenticated broker/owner session, or schedule it with Vercel Cron
+  or an external scheduler that calls a token-protected endpoint.
+- Re-seeding is destructive (`--reset`); keep the `SEED_TOKEN` private.
 
 ## Local development
+
+SQLite is used automatically when `DATABASE_URL` is unset, so no external
+services are needed locally.
 
 ```sh
 python3 -m venv .venv
@@ -97,4 +132,13 @@ pip install -r backend/requirements-dev.txt
 npm install
 COOKIE_SECURE=false .venv/bin/python -m flask --app backend.app run
 npm run dev
+COOKIE_SECURE=false .venv/bin/python -m flask --app backend.app seed-demo
+```
+
+Open the Vite URL (usually `http://localhost:5173`); `/api` is proxied to Flask
+at `127.0.0.1:5000`. Run the checks with:
+
+```sh
+.venv/bin/python -m pytest -q
+npm run build
 ```

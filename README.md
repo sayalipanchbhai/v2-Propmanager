@@ -17,8 +17,9 @@ v2-Propmanager-main/
 │   ├── data/         demoData.js fallback for VITE_DATA_MODE=demo
 │   └── styles.css    v2 visual system
 ├── index.html
-├── vite.config.js    /api proxy to Flask
-├── vercel.mjs        Frontend build + API/public-page rewrites
+├── vite.config.js    /api proxy to Flask (local only)
+├── vercel.json       Vercel build, /api and /p rewrites, security headers
+├── api/              Vercel Python function entrypoint + requirements
 └── .env.example
 ```
 
@@ -29,8 +30,8 @@ v2-Propmanager-main/
 - **Backend:** Flask 3 + Python 3.12 behind Gunicorn; raw SQL with a SQLite/Postgres compatibility layer.
 - **Data:** SQLite locally and for tests; Postgres via `DATABASE_URL` and psycopg 3 for hosted Neon deployments.
 - **Security:** Argon2id, server-side opaque sessions, SHA-256 token hashes, HttpOnly/SameSite/Secure cookies, CSRF, RBAC, login throttling, security headers.
-- **Infrastructure:** Vercel frontend, Render/Railway API, Neon Postgres, GitHub Actions, `vercel.mjs`, `render.yaml`, `Procfile`, `railway.json`.
-- **Verification:** 33 pytest tests, Vite production build, browser smoke checks for broker, owner and renter.
+- **Infrastructure:** Vercel-only (static Vite site + Flask serverless function), Neon Postgres, `vercel.json` and `api/index.py`.
+- **Verification:** 40 pytest tests, Vite production build, live smoke checks for broker, owner and renter.
 
 ## Run locally
 
@@ -96,7 +97,19 @@ Authentication uses real server sessions: `/api/auth/me`, `login`, `register`, `
 
 ## Public pages
 
-`/p/:id` renders a shareable public property page. `vercel.mjs` rewrites that path to the SPA.
+`/p/:id` renders a shareable public property page. `vercel.json` rewrites that path to the SPA.
+
+## Production deployment
+
+The app is deployed entirely on Vercel at `https://v2-propmanager-dwp7.vercel.app`:
+
+- `/` — Vite static build.
+- `/api/*` — Flask function (`api/index.py`), same-origin with the frontend.
+- `/p/:id` — public property page (rewritten to the SPA).
+- `DATABASE_URL` points to Neon Postgres; `COOKIE_SECURE=true` in production.
+
+`docs/DEPLOYMENT.md` covers project settings, environment variables, seeding,
+backups and verification. Redeploy with `vercel deploy --prod --yes`.
 
 ## Tests and build
 
@@ -105,7 +118,7 @@ Authentication uses real server sessions: `/api/auth/me`, `login`, `register`, `
 npm run build
 ```
 
-All 33 backend tests pass and the production build succeeds.
+All 40 backend tests pass and the production build succeeds.
 
 ## Documentation
 

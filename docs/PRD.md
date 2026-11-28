@@ -200,7 +200,7 @@ These are excluded from the MVP unless the core acceptance criteria are complete
 | B2B growth could require organization-level isolation | Keep current single-broker dashboard simple; make organization and multi-broker support a later design decision. |
 | Monthly commission generation needs reliable scheduling in deployment | Use an idempotent monthly job; local demo can invoke the generator manually or open the broker ledger for catch-up. |
 | Database file encryption at rest is not configured | Do not claim it is implemented; decide and configure it before storing sensitive production data. |
-| SQLite backups and hosted deployment | Use the `backup`/`restore` Flask CLI commands (online backup API, integrity-checked restore); schedule backups off-host and test restores. `vercel.mjs` takes the API origin from `API_ORIGIN`; cookies default to `COOKIE_SECURE=true`. See `docs/DEPLOYMENT.md`. |
+| SQLite backups and hosted deployment | Use the `backup`/`restore` Flask CLI commands locally (online backup API, integrity-checked restore). Hosted Postgres uses Neon point-in-time recovery / `pg_dump`; the Flask API is a Vercel function behind `/api/*` rewrites and cookies default to `COOKIE_SECURE=true`. See `docs/DEPLOYMENT.md`. |
 | Demo data in a shared database | `seed-demo` is idempotent, identifiable by `@propmanager.demo` emails, and refuses hosted databases unless `--force` is given. It is for local presentations only. |
 | Organization isolation | Phase 2 adds organization roles and member-scoped reads, but linked properties are visible through existing global listings APIs. True row-level tenancy and multi-broker team isolation require a later data-model change. |
 
@@ -216,7 +216,7 @@ This section is a living status record, not a change to the requirements above. 
 
 - Flask JSON API, SQLite with idempotent migrations, React/Vite frontend and pytest suite with GitHub Actions CI.
 - Renter/owner registration, provisioned broker accounts, Argon2id password hashes, hashed opaque server-side sessions, HttpOnly/SameSite cookies, CSRF on mutations and login throttling.
-- Role-scoped APIs, `COOKIE_SECURE` secure-by-default, configurable Vercel API rewrite via `vercel.mjs`, and `backup`/`restore` CLI commands.
+- Role-scoped APIs, `COOKIE_SECURE` secure-by-default, same-origin Vercel `/api/*` rewrite to the Flask function, and `backup`/`restore` CLI commands.
 - Documentation: API reference, wireframes, feature script, deployment/backup notes and this PRD.
 
 ### Phase 1 — B2C completeness and demo polish (complete)
@@ -256,7 +256,7 @@ This section is a living status record, not a change to the requirements above. 
 - Added pages inside the v2 design system: Applications with timelines, Organizations with team/terms/leads/audit, a plain-language How We Work page, a marketplace map with filters/shortlist/saved searches, shareable public `/p/:id` pages, and assistant navigation to real screens.
 - Backend additions: feedback after resolution, document metadata and preventive-maintenance schedules, all org-scoped and audited.
 - Commission/payment screens are labelled as ledger obligations; no payment method is collected in-app.
-- Verification: 33 backend tests pass, Vite production build succeeds, and browser checks confirm real data in the v2 UI for broker sign-in, applications, organizations, map view and public property pages.
+- Verification: 40 backend tests pass, Vite production build succeeds, and live checks confirm real data in the v2 UI for broker, owner and renter sign-in, applications, organizations, map view and public property pages.
 
 ### Requirement coverage at a glance
 

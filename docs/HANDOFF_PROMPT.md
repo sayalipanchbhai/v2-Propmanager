@@ -46,11 +46,11 @@ Positioning lines to use:
 
 - Frontend: vanilla JavaScript ES modules, Vite 6, custom CSS design system, Leaflet + OpenStreetMap for maps, no heavy frontend framework in the final build.
 - Frontend-to-backend adapter: `backendAdapter.js` maps Flask API responses into the UI's view models and maps UI actions back to API calls.
-- Backend: Flask 3 + Python 3.12, Gunicorn for production, raw SQL with a compatibility layer.
+- Backend: Flask 3 + Python 3.12, Vercel Python serverless function (`api/index.py`), raw SQL with a SQLite/Postgres compatibility layer.
 - Data: SQLite for local demo and tests; Postgres via `DATABASE_URL` and psycopg 3 for hosted Neon deployments. `?` placeholders, DDL and date functions are translated automatically.
 - Security: Argon2id password hashes, server-checked opaque session tokens stored as SHA-256 hashes, HttpOnly + SameSite + Secure cookies, CSRF double-submit, RBAC, login throttling, security headers.
-- Infrastructure: Vercel frontend with `/api/*` and `/p/*` rewrites, Render/Railway for the Flask API, Neon Postgres, GitHub Actions for pytest, `vercel.mjs`, `render.yaml`, `Procfile`, `railway.json`.
-- Testing: 33 pytest backend tests, Vite production build, browser smoke checks for all three roles.
+- Infrastructure: Vercel-only (static Vite site + Flask function at `/api/index`), Neon Postgres, `vercel.json`, GitHub Actions for pytest.
+- Testing: 40 pytest backend tests, Vite production build, live smoke checks for all three roles.
 
 ## Demo credentials to mention only if asked
 

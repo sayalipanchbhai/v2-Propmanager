@@ -44,7 +44,7 @@ python -m flask --app backend.app backup \
 
 Operational requirements:
 
-- Schedule the command on the API host (cron, PythonAnywhere scheduled tasks, etc.).
+- Schedule the command locally (cron or a scheduled task). Hosted Postgres uses Neon point-in-time recovery or `pg_dump`; SQLite `backup` is disabled there.
 - Copy the resulting files to **off-host** storage; retention on the API host alone is not a backup strategy.
 - Keep at least 7 daily and 4 weekly copies. Encrypt them at rest and restrict access: they contain Argon2id hashes, personal data and the audit log.
 - Test a restore quarterly on a separate machine using `flask --app backend.app restore <file>`. Stop the API before restoring.
