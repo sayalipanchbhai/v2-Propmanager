@@ -218,8 +218,7 @@ def connect():
 
 def init_db():
     with connect() as db:
-        db.executescript("""
-            CREATE TABLE IF NOT EXISTS users (
+        db.executescript("""CREATE TABLE IF NOT EXISTS users (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 email TEXT NOT NULL UNIQUE,
                 name TEXT NOT NULL,
@@ -286,6 +285,113 @@ def init_db():
                 entity_type TEXT NOT NULL,
                 entity_id INTEGER,
                 details TEXT NOT NULL DEFAULT '',
+                created_at INTEGER NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS auth_sessions (
+                token_hash TEXT PRIMARY KEY,
+                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                expires_at INTEGER NOT NULL,
+                created_at INTEGER NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS login_attempts (
+                email TEXT PRIMARY KEY,
+                failed_count INTEGER NOT NULL DEFAULT 0,
+                window_started INTEGER NOT NULL,
+                locked_until INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE TABLE IF NOT EXISTS properties (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                owner_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                title TEXT NOT NULL,
+                property_type TEXT NOT NULL DEFAULT 'Apartment',
+                address TEXT NOT NULL,
+                description TEXT NOT NULL DEFAULT '',
+                monthly_rent INTEGER NOT NULL,
+                bedrooms INTEGER NOT NULL DEFAULT 1,
+                unit_count INTEGER NOT NULL DEFAULT 1,
+                status TEXT NOT NULL DEFAULT 'Available',
+                org_id INTEGER REFERENCES organizations(id) ON DELETE SET NULL,
+                image_url TEXT NOT NULL DEFAULT '',
+                latitude REAL,
+                longitude REAL,
+                amenities TEXT NOT NULL DEFAULT '',
+                furnished TEXT NOT NULL DEFAULT 'Unfurnished',
+                available_from INTEGER,
+                deposit_paise INTEGER NOT NULL DEFAULT 0,
+                verification_status TEXT NOT NULL DEFAULT 'Unverified',
+                verified_at INTEGER,
+                verified_by INTEGER REFERENCES users(id),
+                created_at INTEGER NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS units (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                property_id INTEGER NOT NULL REFERENCES properties(id) ON DELETE CASCADE,
+                unit_label TEXT NOT NULL,
+                monthly_rent INTEGER NOT NULL,
+                status TEXT NOT NULL DEFAULT 'Available' CHECK(status IN ('Available','Rented')),
+                created_at INTEGER NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS applications (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                property_id INTEGER NOT NULL REFERENCES properties(id) ON DELETE CASCADE,
+                renter_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                message TEXT NOT NULL DEFAULT '',
+                status TEXT NOT NULL DEFAULT 'Pending',
+                decline_reason TEXT NOT NULL DEFAULT '',
+                unit_id INTEGER REFERENCES units(id) ON DELETE SET NULL,
+                accepted_at INTEGER,
+                ended_at INTEGER,
+                created_at INTEGER NOT NULL,
+                UNIQUE(property_id, renter_id)
+            );
+            CREATE TABLE IF NOT EXISTS application_events (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                application_id INTEGER NOT NULL REFERENCES applications(id) ON DELETE CASCADE,
+                actor_id INTEGER NOT NULL REFERENCES users(id),
+                event_type TEXT NOT NULL,
+                old_status TEXT,
+                new_status TEXT,
+                note TEXT NOT NULL DEFAULT '',
+                created_at INTEGER NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS commission_cycles (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                application_id INTEGER NOT NULL REFERENCES applications(id) ON DELETE CASCADE,
+                billing_period TEXT NOT NULL,
+                party TEXT NOT NULL CHECK(party IN ('renter','owner')),
+                rate_basis_points INTEGER NOT NULL DEFAULT 1000,
+                amount_paise INTEGER NOT NULL,
+                status TEXT NOT NULL DEFAULT 'Pending' CHECK(status IN ('Pending','Paid','Waived')),
+                created_at INTEGER NOT NULL,
+                UNIQUE(application_id,billing_period,party)
+            );
+            CREATE TABLE IF NOT EXISTS maintenance_tickets (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                property_id INTEGER NOT NULL REFERENCES properties(id) ON DELETE CASCADE,
+                renter_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                title TEXT NOT NULL,
+                description TEXT NOT NULL,
+                category TEXT NOT NULL DEFAULT 'Other',
+                priority TEXT NOT NULL DEFAULT 'Medium',
+                status TEXT NOT NULL DEFAULT 'Pending',
+                manager_note TEXT NOT NULL DEFAULT '',
+                assignee_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+                vendor_id INTEGER REFERENCES vendors(id) ON DELETE SET NULL,
+                scheduled_at INTEGER,
+                repair_cost_paise INTEGER NOT NULL DEFAULT 0,
+                emergency INTEGER NOT NULL DEFAULT 0,
+                sla_due_at INTEGER,
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS ticket_events (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                ticket_id INTEGER NOT NULL REFERENCES maintenance_tickets(id) ON DELETE CASCADE,
+                actor_id INTEGER NOT NULL REFERENCES users(id),
+                event_type TEXT NOT NULL,
+                old_status TEXT,
+                new_status TEXT,
+                note TEXT NOT NULL DEFAULT '',
                 created_at INTEGER NOT NULL
             );
             CREATE TABLE IF NOT EXISTS ticket_photos (
@@ -362,73 +468,6 @@ def init_db():
                 created_at INTEGER NOT NULL,
                 updated_at INTEGER NOT NULL
             );
-            CREATE TABLE IF NOT EXISTS auth_sessions (
-                token_hash TEXT PRIMARY KEY,
-                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-                expires_at INTEGER NOT NULL,
-                created_at INTEGER NOT NULL
-            );
-            CREATE TABLE IF NOT EXISTS login_attempts (
-                email TEXT PRIMARY KEY,
-                failed_count INTEGER NOT NULL DEFAULT 0,
-                window_started INTEGER NOT NULL,
-                locked_until INTEGER NOT NULL DEFAULT 0
-            );
-            CREATE TABLE IF NOT EXISTS properties (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                owner_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-                title TEXT NOT NULL,
-                property_type TEXT NOT NULL DEFAULT 'Apartment',
-                address TEXT NOT NULL,
-                description TEXT NOT NULL DEFAULT '',
-                monthly_rent INTEGER NOT NULL,
-                bedrooms INTEGER NOT NULL DEFAULT 1,
-                unit_count INTEGER NOT NULL DEFAULT 1,
-                status TEXT NOT NULL DEFAULT 'Available',
-                org_id INTEGER REFERENCES organizations(id) ON DELETE SET NULL,
-                image_url TEXT NOT NULL DEFAULT '',
-                latitude REAL,
-                longitude REAL,
-                amenities TEXT NOT NULL DEFAULT '',
-                furnished TEXT NOT NULL DEFAULT 'Unfurnished',
-                available_from INTEGER,
-                deposit_paise INTEGER NOT NULL DEFAULT 0,
-                verification_status TEXT NOT NULL DEFAULT 'Unverified',
-                verified_at INTEGER,
-                verified_by INTEGER REFERENCES users(id),
-                created_at INTEGER NOT NULL
-            );
-            CREATE TABLE IF NOT EXISTS units (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                property_id INTEGER NOT NULL REFERENCES properties(id) ON DELETE CASCADE,
-                unit_label TEXT NOT NULL,
-                monthly_rent INTEGER NOT NULL,
-                status TEXT NOT NULL DEFAULT 'Available' CHECK(status IN ('Available','Rented')),
-                created_at INTEGER NOT NULL
-            );
-            CREATE TABLE IF NOT EXISTS applications (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                property_id INTEGER NOT NULL REFERENCES properties(id) ON DELETE CASCADE,
-                renter_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-                message TEXT NOT NULL DEFAULT '',
-                status TEXT NOT NULL DEFAULT 'Pending',
-                decline_reason TEXT NOT NULL DEFAULT '',
-                unit_id INTEGER REFERENCES units(id) ON DELETE SET NULL,
-                accepted_at INTEGER,
-                ended_at INTEGER,
-                created_at INTEGER NOT NULL,
-                UNIQUE(property_id, renter_id)
-            );
-            CREATE TABLE IF NOT EXISTS application_events (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                application_id INTEGER NOT NULL REFERENCES applications(id) ON DELETE CASCADE,
-                actor_id INTEGER NOT NULL REFERENCES users(id),
-                event_type TEXT NOT NULL,
-                old_status TEXT,
-                new_status TEXT,
-                note TEXT NOT NULL DEFAULT '',
-                created_at INTEGER NOT NULL
-            );
             CREATE TABLE IF NOT EXISTS notifications (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -442,46 +481,6 @@ def init_db():
             CREATE TABLE IF NOT EXISTS demo_state (
                 key TEXT PRIMARY KEY,
                 value TEXT NOT NULL
-            );
-            CREATE TABLE IF NOT EXISTS commission_cycles (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                application_id INTEGER NOT NULL REFERENCES applications(id) ON DELETE CASCADE,
-                billing_period TEXT NOT NULL,
-                party TEXT NOT NULL CHECK(party IN ('renter','owner')),
-                rate_basis_points INTEGER NOT NULL DEFAULT 1000,
-                amount_paise INTEGER NOT NULL,
-                status TEXT NOT NULL DEFAULT 'Pending' CHECK(status IN ('Pending','Paid','Waived')),
-                created_at INTEGER NOT NULL,
-                UNIQUE(application_id,billing_period,party)
-            );
-            CREATE TABLE IF NOT EXISTS maintenance_tickets (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                property_id INTEGER NOT NULL REFERENCES properties(id) ON DELETE CASCADE,
-                renter_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-                title TEXT NOT NULL,
-                description TEXT NOT NULL,
-                category TEXT NOT NULL DEFAULT 'Other',
-                priority TEXT NOT NULL DEFAULT 'Medium',
-                status TEXT NOT NULL DEFAULT 'Pending',
-                manager_note TEXT NOT NULL DEFAULT '',
-                assignee_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
-                vendor_id INTEGER REFERENCES vendors(id) ON DELETE SET NULL,
-                scheduled_at INTEGER,
-                repair_cost_paise INTEGER NOT NULL DEFAULT 0,
-                emergency INTEGER NOT NULL DEFAULT 0,
-                sla_due_at INTEGER,
-                created_at INTEGER NOT NULL,
-                updated_at INTEGER NOT NULL
-            );
-            CREATE TABLE IF NOT EXISTS ticket_events (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                ticket_id INTEGER NOT NULL REFERENCES maintenance_tickets(id) ON DELETE CASCADE,
-                actor_id INTEGER NOT NULL REFERENCES users(id),
-                event_type TEXT NOT NULL,
-                old_status TEXT,
-                new_status TEXT,
-                note TEXT NOT NULL DEFAULT '',
-                created_at INTEGER NOT NULL
             );
             CREATE INDEX IF NOT EXISTS idx_properties_owner_status ON properties(owner_id, status);
             CREATE INDEX IF NOT EXISTS idx_applications_renter_status ON applications(renter_id, status);
