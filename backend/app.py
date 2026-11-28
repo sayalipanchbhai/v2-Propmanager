@@ -158,12 +158,27 @@ def ai_assistant(message, user, db):
     return {"reply": reply or "Opened the closest matching screen.", "command": command, "source": "ai"}
 
 
+class PostgresCursor:
+    """Delegates to psycopg's cursor and adds sqlite3-style lastrowid."""
+
+    def __init__(self, cursor):
+        self._cursor = cursor
+
+    def __getattr__(self, name):
+        return getattr(self._cursor, name)
+
+    @property
+    def lastrowid(self):
+        row = self._cursor.execute("SELECT LASTVAL()").fetchone()
+        return list(row.values())[0] if row else None
+
+
 class PostgresConnection:
     """Small sqlite3-shaped wrapper so route code stays database-agnostic."""
 
     def __init__(self, dsn):
         self.raw = psycopg.connect(pg_dsn(dsn), row_factory=dict_row)
-        self.cursor = self.raw.cursor()
+        self.cursor = PostgresCursor(self.raw.cursor())
 
     def execute(self, sql, params=()):
         return self.cursor.execute(pg_sql(sql), tuple(params))
