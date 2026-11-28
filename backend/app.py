@@ -189,6 +189,9 @@ class PostgresConnection:
         self.cursor = PostgresCursor(self.raw.cursor())
 
     def execute(self, sql, params=()):
+        placeholders = sql.count("?")
+        if placeholders != len(params):
+            raise ValueError(f"SQL has {placeholders} placeholders but {len(params)} parameters: {sql[:160]}")
         return self.cursor.execute(pg_sql(sql), tuple(params))
 
     def executemany(self, sql, seq):
