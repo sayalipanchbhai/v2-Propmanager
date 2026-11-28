@@ -2,6 +2,7 @@ import csv
 import hashlib
 import hmac
 import io
+import json
 import math
 import os
 import re
@@ -9,6 +10,8 @@ import secrets
 import shutil
 import sqlite3
 import time
+import urllib.error
+import urllib.request
 from datetime import datetime, timedelta, timezone
 import click
 from pathlib import Path
@@ -37,6 +40,10 @@ INTEGRITY_ERRORS = (sqlite3.IntegrityError,) + ((pg_errors.UniqueViolation, pg_e
 # Secure cookies are the safe default for hosted deployments. Local HTTP
 # development must opt out explicitly with COOKIE_SECURE=false.
 COOKIE_SECURE = os.environ.get("COOKIE_SECURE", "true").lower() == "true"
+AI_API_URL = os.environ.get("AI_API_URL", "https://api.openai.com/v1/chat/completions").strip()
+AI_API_KEY = os.environ.get("AI_API_KEY", "").strip()
+AI_MODEL = os.environ.get("AI_MODEL", "gpt-4o-mini").strip() or "gpt-4o-mini"
+AI_TIMEOUT = float(os.environ.get("AI_TIMEOUT", "8") or 8)
 hasher = PasswordHasher()
 DUMMY_PASSWORD_HASH = hasher.hash(secrets.token_urlsafe(32))
 
@@ -63,6 +70,92 @@ def month_expression(column):
     if USING_POSTGRES:
         return f"to_char(to_timestamp({column}), 'YYYY-MM')"
     return f"strftime('%Y-%m',{column},'unixepoch')"
+
+
+AI_PAGES = ("workspace", "listings", "applications", "issues", "ledger",
+            "organizations", "analytics", "policy", "profile")
+
+
+def call_ai(system_prompt, user_prompt, max_tokens=350):
+    """Call an OpenAI-compatible chat endpoint. Returns parsed JSON or None."""
+    if not AI_API_KEY:
+        return None
+    payload = json.dumps({
+        "model": AI_MODEL,
+        "temperature": 0,
+        "max_tokens": max_tokens,
+        "messages": [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_prompt},
+        ],
+    }).encode()
+    req = urllib.request.Request(
+        AI_API_URL,
+        data=payload,
+        headers={"Authorization": f"Bearer {AI_API_KEY}", "Content-Type": "application/json",
+                 "User-Agent": "PropManager/1.0"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=AI_TIMEOUT) as response:
+            data = json.loads(response.read().decode("utf-8"))
+        text = data["choices"][0]["message"]["content"].strip()
+        text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text).strip()
+        return json.loads(text)
+    except (urllib.error.URLError, KeyError, IndexError, TypeError, ValueError, json.JSONDecodeError):
+        return None
+
+
+def assistant_context(db, user):
+    role = user["role"]
+    def count(query, params=()):
+        return db.execute(query, params).fetchone()[0]
+    return {
+        "role": role,
+        "open_issues": count("SELECT COUNT(*) FROM maintenance_tickets WHERE status NOT IN ('Resolved','Skipped')"),
+        "urgent_issues": count("SELECT COUNT(*) FROM maintenance_tickets WHERE priority='Urgent' AND status NOT IN ('Resolved','Skipped')"),
+        "pending_applications": count("SELECT COUNT(*) FROM applications WHERE status='Pending'"),
+        "active_rentals": count("SELECT COUNT(*) FROM applications WHERE status='Accepted'"),
+        "available_homes": count("SELECT COUNT(*) FROM properties WHERE status='Available'"),
+    }
+
+
+def fallback_assistant(message):
+    q = message.lower()
+    rules = (
+        (("application", "decision", "accepted", "declined"), "applications", "Opening applications so you can see every decision and its timeline."),
+        (("organi", "team", "portfolio", "invite", "lead"), "organizations", "Opening your organization workspace."),
+        (("commission", "ledger", "fee", "rent due"), "ledger", "Opening the commission ledger. Entries are obligations only."),
+        (("analytic", "chart", "number", "insight", "detail"), "analytics", "Opening analytics with charts and detailed tables."),
+        (("profile", "account", "name", "password"), "profile", "Opening your profile."),
+        (("policy", "legal", "rules", "fair", "terms"), "policy", "Opening the plain-language policy page."),
+        (("issue", "ticket", "repair", "maintenance", "urgent", "safety", "leak", "queue", "priority"), "issues", "Opening the priority queue. A person still makes the final call."),
+        (("browse", "home", "property", "flat", "map", "listing", "room", "office"), "listings", "Opening listings with map and filters."),
+        (("overview", "dashboard", "home", "summary"), "workspace", "Back to the overview."),
+    )
+    for words, page, reply in rules:
+        if any(word in q for word in words):
+            return {"reply": reply, "command": {"type": "page", "page": page}, "source": "rules"}
+    return {"reply": "I can open applications, issues, listings, the ledger, organizations, analytics or your profile. What would you like to see?", "command": None, "source": "rules"}
+
+
+def ai_assistant(message, user, db):
+    if not AI_API_KEY:
+        return fallback_assistant(message)
+    context = assistant_context(db, user)
+    system = ("You are PropManager's navigation assistant. Reply with JSON only: "
+              '{"reply": string, "command": {"type":"page","page": string} or null}. '
+              "Allowed pages: " + ", ".join(AI_PAGES) + ". "
+              "Never claim to approve, reject, pay, delete or change records. Never give legal advice. "
+              "Use the workspace numbers provided. Be brief and calm.")
+    result = call_ai(system, f"User role: {user['role']}. Workspace: {json.dumps(context)}. Request: {message}")
+    if not result or not isinstance(result, dict):
+        return fallback_assistant(message)
+    reply = str(result.get("reply", ""))[:400]
+    command = result.get("command") or None
+    if command and (not isinstance(command, dict) or command.get("type") != "page" or command.get("page") not in AI_PAGES):
+        command = None
+    return {"reply": reply or "Opened the closest matching screen.", "command": command, "source": "ai"}
 
 
 class PostgresConnection:
@@ -1646,6 +1739,88 @@ def create_preventive(org_id):
         audit(db, user, "preventive.created", "preventive", cursor.lastrowid, title, org_id)
         row = db.execute("SELECT * FROM preventive_maintenance WHERE id=?", (cursor.lastrowid,)).fetchone()
     return jsonify(preventive=dict(row)), 201
+
+
+@app.post("/api/assistant")
+def assistant_message():
+    user, error = need_role("renter", "owner", "broker")
+    if error: return error
+    message = str(json_body().get("message", "")).strip()[:500]
+    if not message: return api_error("Ask a question first.", 400)
+    with connect() as db:
+        result = ai_assistant(message, user, db)
+    return jsonify(result)
+
+
+TICKET_CATEGORIES = ("Maintenance", "Plumbing", "Electrical", "Appliance", "Structural",
+                     "Personal safety", "Neighbourhood safety", "Security/access",
+                     "Cleanliness/facilities", "Other")
+TICKET_PRIORITIES = ("Low", "Medium", "High", "Urgent")
+
+
+@app.post("/api/ai/suggest-ticket")
+def suggest_ticket():
+    user, error = need_role("renter", "owner", "broker")
+    if error: return error
+    body = json_body()
+    title = str(body.get("title", "")).strip()[:150]
+    description = str(body.get("description", "")).strip()[:1000]
+    if not title or not description:
+        return api_error("Add a title and description first.", 400)
+    fallback = {
+        "category": "Plumbing" if "leak" in description.lower() or "tap" in description.lower() else "Other",
+        "priority": "Urgent" if any(word in description.lower() for word in ("safety", "gas", "fire", "no heat", "electric shock")) else "Medium",
+        "reason": "Keyword-based suggestion from your description.", "source": "rules",
+    }
+    if not AI_API_KEY:
+        return jsonify(fallback)
+    system = ("You triage property maintenance requests for a human broker. Reply with JSON only: "
+              '{"category": string, "priority": string, "reason": string}. '
+              "Categories: " + ", ".join(TICKET_CATEGORIES) + ". Priorities: " + ", ".join(TICKET_PRIORITIES) + ". "
+              "Never decide the outcome, never score automatically, never give legal advice. Keep the reason under 40 words.")
+    result = call_ai(system, f"Title: {title}\nDescription: {description}", max_tokens=200)
+    if not result or result.get("category") not in TICKET_CATEGORIES or result.get("priority") not in TICKET_PRIORITIES:
+        return jsonify(fallback)
+    return jsonify({"category": result["category"], "priority": result["priority"],
+                    "reason": str(result.get("reason", "AI suggestion"))[:200], "source": "ai"})
+
+
+@app.post("/api/tickets/<int:ticket_id>/ai-summary")
+def ticket_ai_summary(ticket_id):
+    user, error = need_role("owner", "broker")
+    if error: return error
+    with connect() as db:
+        ticket = db.execute("""SELECT t.*,p.title property_title,p.org_id FROM maintenance_tickets t
+                               JOIN properties p ON p.id=t.property_id WHERE t.id=?""", (ticket_id,)).fetchone()
+        if not ticket: return api_error("Ticket not found.", 404)
+        if user["role"] != "broker":
+            if not ticket["org_id"]:
+                return api_error("Only brokers can summarize unlinked issues.", 403)
+            _, error = require_org(db, ticket["org_id"], user, ("org_admin", "broker"))
+            if error: return error
+        events = db.execute("SELECT event_type,old_status,new_status,note,created_at FROM ticket_events WHERE ticket_id=? ORDER BY created_at", (ticket_id,)).fetchall()
+        similar = db.execute("""SELECT COUNT(*) reports,COUNT(DISTINCT renter_id) residents FROM maintenance_tickets s
+                                WHERE s.property_id=? AND s.category=? AND s.id!=? AND s.status NOT IN ('Resolved','Skipped')""",
+                             (ticket["property_id"], ticket["category"], ticket_id)).fetchone()
+        context = {
+            "title": ticket["title"], "category": ticket["category"], "priority": ticket["priority"],
+            "status": ticket["status"], "property": ticket["property_title"],
+            "note": ticket["manager_note"], "emergency": bool(ticket["emergency"]),
+            "similar_reports": similar["reports"], "distinct_residents": similar["residents"],
+            "history": [dict(row) for row in events],
+        }
+    fallback = (f"{context['priority']} priority {context['category'].lower()} issue at {context['property']}. "
+                f"Status: {context['status']}. {context['similar_reports']} similar open reports from "
+                f"{context['distinct_residents']} residents. No decision has been automated.")
+    if not AI_API_KEY:
+        return jsonify(summary=fallback, source="rules")
+    system = ("Summarize a maintenance ticket for a human broker in under 80 words. "
+              "Use only the provided data. State that similar reports are decision support only. "
+              "Never recommend rejecting, delaying or auto-resolving an issue. No legal advice. "
+              "Reply with JSON only: {\"summary\": string}.")
+    result = call_ai(system, json.dumps(context), max_tokens=180)
+    summary = str(result.get("summary", ""))[:600] if result else fallback
+    return jsonify(summary=summary or fallback, source="ai" if result else "rules")
 
 
 @app.get("/api/analytics")

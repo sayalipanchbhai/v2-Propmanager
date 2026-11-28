@@ -67,6 +67,12 @@ Steps:
 | `COOKIE_SECURE` | Render/Railway | Set to `true` in HTTPS deployments |
 | `VITE_API_PROXY_TARGET` | local frontend | Optional local proxy override; defaults to `http://127.0.0.1:5000` |
 | `VITE_DATA_MODE` | local frontend | `demo` uses browser-local sample data; default `api` uses Flask |
+| `AI_API_URL` | API host | OpenAI-compatible chat endpoint; defaults to OpenAI |
+| `AI_API_KEY` | API host | Secret key, server-side only. Leave empty for deterministic fallback |
+| `AI_MODEL` | API host | Model name, default `gpt-4o-mini` |
+| `AI_TIMEOUT` | API host | Request timeout in seconds, default `8` |
+
+Never expose `AI_API_KEY` to the browser. The frontend calls `/api/assistant`, `/api/ai/suggest-ticket` and `/api/tickets/{id}/ai-summary`; the Flask server holds the key and enforces role checks. If the AI call fails or no key is configured, the app uses its built-in rule-based fallback so local development still works.
 
 ## Cookies and CORS
 

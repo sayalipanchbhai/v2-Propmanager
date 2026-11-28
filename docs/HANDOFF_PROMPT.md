@@ -33,12 +33,14 @@ Our radical angle: most property portals stop at discovery and lead generation. 
 
 ## Market comparison — how we are different from Magicbricks / NoBroker
 
-Magicbricks is a discovery marketplace: huge inventory, SEO pages, maps, filters, leads and broker ads. It wins at finding a property. NoBroker tries to remove the broker entirely.
+Magicbricks is a discovery marketplace: huge inventory, SEO pages, maps, filters, leads and broker ads. It wins at finding a property. NoBroker tries to remove the broker entirely. MyGate owns the building gate: visitor entry, guards and society notices — but a visitor log is not a repair log.
 
-We are neither. We are the brokerage operating system: the shared workflow between discovery and move-out. We handle the parts those portals leave to WhatsApp calls and spreadsheets — application decisions, unit inventory, issue triage with human-readable priority factors, SLA awareness, vendor coordination, commission obligations and portfolio reporting. We do not need millions of listings to prove the workflow; we need a few real ones to show the whole loop working.
+We are none of those. We are the brokerage operating system: the shared workflow between discovery and move-out. Our USP is the ticket. In most apps a complaint is a chat message; in PropManager it is a first-class record with role-aware reporting, human triage, similar-report and distinct-resident counts, advisory SLA, assignment, visit scheduling, repair cost, status history, resident feedback and an audit trail — across an entire portfolio, not one society. AI only suggests; a human always decides. We also record the commercial relationship with a commission ledger and give brokers organization teams and portfolio analytics.
 
-Positioning line to use:
-"Magicbricks helps you find a home. PropManager helps everyone look after it."
+Positioning lines to use:
+"Magicbricks helps you find a home. MyGate guards the gate. PropManager helps everyone look after it."
+"MyGate secures the gate. PropManager closes the loop."
+"We don't score your issue. We show the facts and let a human decide."
 
 ## Tech stack
 

@@ -2,7 +2,7 @@
 
 PropManager is a broker-supported rental platform with a B2C discovery journey and a B2B brokerage workspace. This folder combines the **v2 visual redesign** (vanilla JS + Vite) with the full Flask backend and workflows built through Phase 5.
 
-The app covers: role-aware accounts, searchable listings with a map, unit-level inventory, applications with timelines, a broker priority queue and board, in-app notifications, organizations/teams/invitations, per-organization commission terms, owner leads, vendor/technician operations, SLA flags, audit logging, advisory SLAs, feedback, documents, preventive maintenance, analytics, a plain-language policy page and a navigation assistant.
+The app covers: role-aware accounts, searchable listings with a map, unit-level inventory, applications with timelines, a broker priority queue and board, in-app notifications, organizations/teams/invitations, per-organization commission terms, owner leads, vendor/technician operations, SLA flags, audit logging, advisory SLAs, feedback, documents, preventive maintenance, analytics, a plain-language policy page, a navigation assistant, and optional AI-backed triage suggestions and ticket briefs through an OpenAI-compatible endpoint (deterministic fallback when no key is configured).
 
 > Demo only: commission entries are obligations, no money is collected, broker accounts are provisioned by the operator, and legal wording is not invented in the app.
 
