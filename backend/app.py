@@ -172,7 +172,10 @@ class PostgresConnection:
         return self.cursor.executemany(pg_sql(sql), seq)
 
     def executescript(self, sql):
-        return self.cursor.execute(pg_ddl(sql))
+        for statement in pg_ddl(sql).split(";"):
+            if statement.strip():
+                self.cursor.execute(statement)
+        return self.cursor
 
     def commit(self):
         self.raw.commit()
@@ -203,7 +206,10 @@ class PostgresConnection:
 def connect():
     if USING_POSTGRES:
         return PostgresConnection(DATABASE_URL)
-    DATABASE.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        DATABASE.parent.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        raise OSError("DATABASE_URL is required in read-only deployments. Set it to a Postgres connection string.") from exc
     db = sqlite3.connect(DATABASE, timeout=10)
     db.row_factory = sqlite3.Row
     db.execute("PRAGMA foreign_keys = ON")
@@ -729,9 +735,15 @@ def security_headers(response):
 @app.before_request
 def initialize_database_for_current_path():
     global _initialized_database
-    if _initialized_database != DATABASE:
+    if _initialized_database == DATABASE:
+        return
+    try:
         init_db()
         _initialized_database = DATABASE
+    except OSError as exc:
+        if request.path.startswith("/api/"):
+            return api_error(str(exc), 503)
+        raise
 
 
 @app.get("/api/health")

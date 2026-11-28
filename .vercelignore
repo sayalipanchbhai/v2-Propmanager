@@ -1,0 +1,8 @@
+.venv
+.pytest_cache
+__pycache__
+*.py[cod]
+backend/instance/*.sqlite3
+node_modules
+docs
+.DS_Store

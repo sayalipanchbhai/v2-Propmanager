@@ -13,6 +13,17 @@ def test_postgres_translation_helpers_are_portable():
     assert "strftime" in auth_app.month_expression("a.created_at")
 
 
+def test_postgres_executescript_splits_statements():
+    class Cursor:
+        def __init__(self): self.calls=[]
+        def execute(self, sql): self.calls.append(sql)
+    conn=auth_app.PostgresConnection.__new__(auth_app.PostgresConnection)
+    conn.cursor=Cursor()
+    conn.executescript("CREATE TABLE a (id INTEGER); CREATE TABLE b (id INTEGER);")
+    assert len(conn.cursor.calls)==2
+    assert "CREATE TABLE b" in conn.cursor.calls[1]
+
+
 def test_api_sends_hardening_headers(client):
     response = client.get("/api/health")
     assert response.headers["X-Content-Type-Options"] == "nosniff"

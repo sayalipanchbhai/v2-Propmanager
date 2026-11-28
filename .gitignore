@@ -1,5 +1,4 @@
 node_modules/
-dist/
 work/
 .DS_Store
 .env
@@ -11,3 +10,5 @@ __pycache__/
 backend/instance/
 .pytest_cache/
 *.log
+.vercel
+.env*
