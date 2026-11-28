@@ -167,6 +167,14 @@ class PostgresCursor:
     def __getattr__(self, name):
         return getattr(self._cursor, name)
 
+    def execute(self, sql, params=()):
+        self._cursor.execute(sql, params)
+        return self
+
+    def executemany(self, sql, seq):
+        self._cursor.executemany(sql, seq)
+        return self
+
     @property
     def lastrowid(self):
         row = self._cursor.execute("SELECT LASTVAL()").fetchone()

@@ -13,6 +13,16 @@ def test_postgres_translation_helpers_are_portable():
     assert "strftime" in auth_app.month_expression("a.created_at")
 
 
+def test_postgres_cursor_execute_returns_wrapper():
+    class Raw:
+        def execute(self, sql, params=()): return self
+        def executemany(self, sql, seq): return self
+    raw = Raw()
+    wrapper = auth_app.PostgresCursor(raw)
+    assert wrapper.execute("SELECT 1") is wrapper
+    assert wrapper.executemany("SELECT 1", []) is wrapper
+
+
 def test_postgres_executescript_splits_statements():
     class Cursor:
         def __init__(self): self.calls=[]
