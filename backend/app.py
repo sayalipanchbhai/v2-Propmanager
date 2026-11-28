@@ -55,9 +55,27 @@ def pg_dsn(url):
 
 
 def pg_sql(sql):
-    # psycopg uses %s placeholders and treats literal % as formatting.
-    sql = re.sub(r"%(?!s)", "%%", sql)
-    return sql.replace("?", "%s")
+    """Translate ? placeholders to %s without touching string literals."""
+    out = []
+    in_string = False
+    i = 0
+    while i < len(sql):
+        ch = sql[i]
+        if ch == "'":
+            out.append(ch)
+            if in_string and i + 1 < len(sql) and sql[i + 1] == "'":
+                out.append("'")
+                i += 2
+                continue
+            in_string = not in_string
+        elif ch == "?" and not in_string:
+            out.append("%s")
+        elif ch == "%" and not in_string and not (i + 1 < len(sql) and sql[i + 1] == "s"):
+            out.append("%%")
+        else:
+            out.append(ch)
+        i += 1
+    return "".join(out)
 
 
 def pg_ddl(sql):
