@@ -13,6 +13,14 @@ def test_postgres_translation_helpers_are_portable():
     assert "strftime" in auth_app.month_expression("a.created_at")
 
 
+def test_postgres_row_factory_handles_ddl_without_description():
+    class Cursor:
+        description = None
+    factory = auth_app.pg_row_factory(Cursor())
+    row = factory(["unused"])
+    assert isinstance(row, dict)
+
+
 def test_postgres_cursor_execute_returns_wrapper():
     class Raw:
         def execute(self, sql, params=()): return self

@@ -186,7 +186,7 @@ class PgRow(dict):
 
 
 def pg_row_factory(cursor):
-    names = [column.name for column in cursor.description]
+    names = [column.name for column in cursor.description or []]
     def make_row(values):
         return PgRow(zip(names, values))
     return make_row
