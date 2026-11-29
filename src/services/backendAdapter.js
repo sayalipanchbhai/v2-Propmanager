@@ -24,32 +24,55 @@ async function loadAll() {
     snapshot = { user: null, orgId: null, orgs: [] };
     return empty();
   }
-  const [propertiesData, applicationsData, ticketsData, commissionsData, dashboardData, notificationsData, orgsData] = await Promise.all([
-    request('/properties'), request('/applications'), request('/tickets?sort=priority'),
-    request('/commissions'), request('/dashboard'), request('/notifications?limit=100'),
-    request('/orgs').catch(() => ({ organizations: [] })),
-  ]);
+  // Two batch calls replace ~20 individual requests. Each serverless request
+  // pays cold-start and Postgres round-trip costs, so fewer calls = faster UI.
+  const first = await request('/batch', { method: 'POST', body: JSON.stringify({ paths: {
+    properties: '/properties', applications: '/applications', tickets: '/tickets?sort=priority',
+    commissions: '/commissions', dashboard: '/dashboard', notifications: '/notifications?limit=100',
+    orgs: '/orgs', enquiries: '/enquiries', shortlists: '/shortlists', savedSearches: '/saved-searches',
+  } }) });
+  const propertiesData = first.properties || { properties: [] };
+  const applicationsData = first.applications || { applications: [] };
+  const ticketsData = first.tickets || { tickets: [] };
+  const commissionsData = first.commissions || { commissions: [] };
+  const dashboardData = first.dashboard || { summary: {} };
+  const notificationsData = first.notifications || { notifications: [] };
+  const orgsData = first.orgs || { organizations: [] };
+  const enquiries = first.enquiries || { enquiries: [] };
+  const shortlists = first.shortlists || { properties: [] };
+  const savedSearches = first.savedSearches || { searches: [] };
   const orgs = orgsData.organizations || [];
   const orgId = orgs[0]?.id || null;
 
-  const unitsRaw = await Promise.all(propertiesData.properties.map(async (property) => {
-    try { return (await request(`/properties/${property.id}/units`)).units.map((unit) => ({ ...unit, property_id: property.id })); }
-    catch { return []; }
-  }));
-  const units = unitsRaw.flat();
+  const secondPaths = {};
+  propertiesData.properties.forEach((property, index) => {
+    secondPaths[`units_${index}`] = `/properties/${property.id}/units`;
+  });
+  if (orgId) {
+    Object.assign(secondPaths, {
+      audit: `/orgs/${orgId}/audit?limit=100`, leads: `/orgs/${orgId}/leads`,
+      vendors: `/orgs/${orgId}/vendors`, assignees: `/orgs/${orgId}/assignees`,
+      docs: `/orgs/${orgId}/documents`, preventive: `/orgs/${orgId}/preventive`,
+      terms: `/orgs/${orgId}/commission-terms`, settings: `/orgs/${orgId}/settings`,
+      orgDashboard: `/orgs/${orgId}/dashboard`,
+    });
+  }
+  const second = Object.keys(secondPaths).length
+    ? await request('/batch', { method: 'POST', body: JSON.stringify({ paths: secondPaths }) })
+    : {};
+  const units = propertiesData.properties.flatMap((property, index) =>
+    ((second[`units_${index}`] || {}).units || []).map((unit) => ({ ...unit, property_id: property.id }))
+  );
 
-  const audit = orgId ? await request(`/orgs/${orgId}/audit?limit=100`).catch(() => ({ events: [] })) : { events: [] };
-  const leads = orgId ? await request(`/orgs/${orgId}/leads`).catch(() => ({ leads: [] })) : { leads: [] };
-  const vendors = orgId ? await request(`/orgs/${orgId}/vendors`).catch(() => ({ vendors: [] })) : { vendors: [] };
-  const assignees = orgId ? await request(`/orgs/${orgId}/assignees`).catch(() => ({ assignees: [] })) : { assignees: [] };
-  const enquiries = await request('/enquiries').catch(() => ({ enquiries: [] }));
-  const shortlists = await request('/shortlists').catch(() => ({ properties: [] }));
-  const savedSearches = await request('/saved-searches').catch(() => ({ searches: [] }));
-  const docsData = orgId ? await request(`/orgs/${orgId}/documents`).catch(() => ({ documents: [] })) : { documents: [] };
-  const preventiveData = orgId ? await request(`/orgs/${orgId}/preventive`).catch(() => ({ preventive: [] })) : { preventive: [] };
-  const terms = orgId ? await request(`/orgs/${orgId}/commission-terms`).catch(() => ({ terms: [] })) : { terms: [] };
-  const settings = orgId ? await request(`/orgs/${orgId}/settings`).catch(() => ({ settings: {} })) : { settings: {} };
-  const orgDashboard = orgId ? await request(`/orgs/${orgId}/dashboard`).catch(() => ({ summary: {} })) : { summary: {} };
+  const audit = second.audit || { events: [] };
+  const leads = second.leads || { leads: [] };
+  const vendors = second.vendors || { vendors: [] };
+  const assignees = second.assignees || { assignees: [] };
+  const docsData = second.docs || { documents: [] };
+  const preventiveData = second.preventive || { preventive: [] };
+  const terms = second.terms || { terms: [] };
+  const settings = second.settings || { settings: {} };
+  const orgDashboard = second.orgDashboard || { summary: {} };
 
   const accepted = applicationsData.applications.filter((row) => row.status === 'Accepted');
   const tenantIdFor = (propertyId, renterId) => accepted.find((row) => row.property_id === propertyId && row.renter_id === renterId)?.unit_id || '';
