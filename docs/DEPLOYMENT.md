@@ -111,6 +111,26 @@ This resets and recreates the named demo personas. Do not leave seeding open
 without `SEED_TOKEN`; the route returns 403 when the token is missing or wrong.
 For a real production database, prefer not to seed demo records at all.
 
+## Performance notes
+
+Vercel functions pay a cold-start cost per request, and each Postgres query is
+a network round trip to Neon (~200 ms when regions differ). The app reduces
+both costs:
+
+- `connect()` caches the Postgres connection per warm function instance and
+  reuses it instead of paying a new TLS handshake on every request.
+- `init_db()` batches all schema DDL into one statement — one round trip —
+  instead of ~43 separate statements on cold starts.
+- Commission cycles are generated once per period, not on every ledger read.
+- The frontend fires all independent reads in parallel and caches the loaded
+  snapshot in `sessionStorage` for 60 s, so refresh and navigation are instant.
+
+If page loads are still slow, the largest remaining factor is the network
+distance between the Vercel function and Neon. Deploy the Vercel function in a
+region close to your Neon database, use Neon's pooled connection string, and
+disable Neon scale-to-zero (or use a paid plan with a warm compute) for a
+demo that needs consistently fast first loads.
+
 ## Backups and scheduled jobs
 
 - SQLite `backup`/`restore` CLI commands are disabled in Postgres mode. Use
