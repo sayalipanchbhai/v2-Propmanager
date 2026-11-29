@@ -44,6 +44,14 @@ via the CLI; `vercel.json` declares the same build values):
 - **Install command:** `npm ci`
 - **Build command:** `npm run build`
 - **Output directory:** `dist`
+- **Function region:** must match the Neon database region (see below).
+
+`vercel.json` sets `"regions": ["sin1"]` because the hosted Neon database is in
+`ap-southeast-1` (Singapore). Keeping the function and database in the same
+region cuts each query round trip from ~230 ms to a few milliseconds — the
+single biggest performance lever in this deployment. If you use a different
+Neon region, change this value to the matching Vercel region (for example
+`bom1` for Mumbai or `iad1` for US East).
 
 Vercel detects `api/index.py`, installs `api/requirements.txt`, and emits a
 Python function at `/api/index`. `vercel.json` rewrites all `/api/:path*`
@@ -125,11 +133,10 @@ both costs:
 - The frontend fires all independent reads in parallel and caches the loaded
   snapshot in `sessionStorage` for 60 s, so refresh and navigation are instant.
 
-If page loads are still slow, the largest remaining factor is the network
-distance between the Vercel function and Neon. Deploy the Vercel function in a
-region close to your Neon database, use Neon's pooled connection string, and
-disable Neon scale-to-zero (or use a paid plan with a warm compute) for a
-demo that needs consistently fast first loads.
+The largest remaining factor is network distance to Neon, which is why
+`regions` is pinned to the database's region. Also use Neon's pooled
+connection string and disable Neon scale-to-zero (or use a paid plan with a
+warm compute) for consistently fast first loads.
 
 ## Backups and scheduled jobs
 
