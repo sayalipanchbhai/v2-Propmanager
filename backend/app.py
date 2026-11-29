@@ -811,19 +811,31 @@ def require_csrf():
     return None
 
 
+_session_user_cache = {}
+SESSION_CACHE_TTL = 300
+
+
 def current_user():
     raw_token = request.cookies.get("pm_session", "")
     if not raw_token:
         return None
     token_hash = hashlib.sha256(raw_token.encode()).hexdigest()
     now = int(time.time())
+    cached = _session_user_cache.get(token_hash)
+    if cached and cached[0] > now:
+        return cached[1]
     with connect() as db:
         row = db.execute("""
-            SELECT u.id, u.email, u.name, u.role, u.created_at
+            SELECT u.id, u.email, u.name, u.role, u.created_at, s.expires_at AS session_expires
             FROM auth_sessions s JOIN users u ON u.id = s.user_id
             WHERE s.token_hash = ? AND s.expires_at > ?
         """, (token_hash, now)).fetchone()
-    return dict(row) if row else None
+    if not row:
+        _session_user_cache.pop(token_hash, None)
+        return None
+    user = {key: row[key] for key in ("id", "email", "name", "role", "created_at")}
+    _session_user_cache[token_hash] = (min(now + SESSION_CACHE_TTL, row["session_expires"]), user)
+    return user
 
 
 def set_csrf_cookie(response):
@@ -850,6 +862,7 @@ def issue_session(response, user_id):
         old_token = request.cookies.get("pm_session", "")
         if old_token:
             old_hash = hashlib.sha256(old_token.encode()).hexdigest()
+            _session_user_cache.pop(old_hash, None)
             db.execute("DELETE FROM auth_sessions WHERE token_hash = ?", (old_hash,))
         db.execute("INSERT INTO auth_sessions(token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)",
                    (hashlib.sha256(token.encode()).hexdigest(), user_id, now + 60 * 60 * 24 * 7, now))
@@ -1031,6 +1044,9 @@ def update_me():
     if not 2 <= len(name) <= 80: return api_error("Name must be between 2 and 80 characters.", 400)
     with connect() as db:
         db.execute("UPDATE users SET name=? WHERE id=?", (name,user["id"]))
+    raw_token = request.cookies.get("pm_session", "")
+    if raw_token:
+        _session_user_cache.pop(hashlib.sha256(raw_token.encode()).hexdigest(), None)
     updated = current_user()
     return jsonify(user=updated)
 
@@ -2792,8 +2808,10 @@ def logout():
         return csrf_error
     raw_token = request.cookies.get("pm_session", "")
     if raw_token:
+        token_hash = hashlib.sha256(raw_token.encode()).hexdigest()
+        _session_user_cache.pop(token_hash, None)
         with connect() as db:
-            db.execute("DELETE FROM auth_sessions WHERE token_hash = ?", (hashlib.sha256(raw_token.encode()).hexdigest(),))
+            db.execute("DELETE FROM auth_sessions WHERE token_hash = ?", (token_hash,))
     response = make_response(jsonify(status="signed_out"))
     response.delete_cookie("pm_session", path="/")
     token = secrets.token_urlsafe(32)
