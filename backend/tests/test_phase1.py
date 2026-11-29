@@ -14,7 +14,7 @@ def test_batch_returns_read_route_results(client):
 
 
 def test_batch_rejects_invalid_paths(client):
-    out = post_json(client, "/api/batch", {"paths": {"bad": "/not-api"}})
+    out = post_json(client, "/api/batch", {"paths": {"bad": 123}})
     assert out.status_code == 200
     assert out.get_json()["bad"] is None
     assert post_json(client, "/api/batch", {"paths": []}).status_code == 400

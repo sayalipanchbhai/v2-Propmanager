@@ -991,7 +991,12 @@ def batch_get():
     results = {}
     with app.test_client() as client:
         for key, path in paths.items():
-            if not isinstance(path, str) or not path.startswith("/api/") or path.startswith("/api/batch"):
+            if not isinstance(path, str) or not path.startswith("/"):
+                results[key] = None
+                continue
+            if not path.startswith("/api/"):
+                path = "/api/" + path.lstrip("/")
+            if path.startswith("/api/batch"):
                 results[key] = None
                 continue
             for name, value in request.cookies.items():
