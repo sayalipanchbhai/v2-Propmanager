@@ -2346,6 +2346,13 @@ def generate_commission_cycles(billing_period, application_id=None):
         query += " AND a.id=?"
         params.append(application_id)
     with connect() as db:
+        # Reads call this on every request. Skip the per-application work when
+        # cycles for this period already exist (accept flows pass an explicit
+        # application_id and still generate their own cycles).
+        if application_id is None:
+            existing = db.execute("SELECT 1 FROM commission_cycles WHERE billing_period=? LIMIT 1", (billing_period,)).fetchone()
+            if existing:
+                return 0
         eligible = db.execute(query, params).fetchall()
         created = 0
         for application in eligible:
