@@ -2,6 +2,22 @@ from backend import app as auth_app
 from backend.tests.conftest import create_broker, login, patch_json, post_json, register
 
 
+def test_demo_login_fast_path(client):
+    with auth_app.connect() as db:
+        db.execute("INSERT INTO users(email,name,role,password_hash,created_at) VALUES(?,?,?,?,?)",
+                   (auth_app.DEMO_EMAILS["owner"], "Demo Owner", "owner",
+                    auth_app.hasher.hash("OwnerDemo@2026"), 1))
+    ok = post_json(client, "/api/auth/login", {
+        "email": auth_app.DEMO_EMAILS["owner"], "password": "OwnerDemo@2026",
+    })
+    assert ok.status_code == 200
+    assert ok.get_json()["user"]["role"] == "owner"
+    bad = post_json(client, "/api/auth/login", {
+        "email": auth_app.DEMO_EMAILS["owner"], "password": "wrong",
+    })
+    assert bad.status_code == 401
+
+
 def test_property_search_filters_and_units(client):
     owner = client
     renter = auth_app.app.test_client()

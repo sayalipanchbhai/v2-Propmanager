@@ -67,6 +67,35 @@ def test_postgres_executescript_batches_statements():
     assert "CREATE TABLE b" in conn.cursor._cursor.calls[0]
 
 
+def test_pooled_connection_returns_to_pool(monkeypatch):
+    if auth_app.ConnectionPool is None:
+        return
+    class RawCursor:
+        def close(self): pass
+        def execute(self, sql, params=()): return self
+        def fetchone(self): return None
+        def fetchall(self): return []
+    class Raw:
+        closed = False
+        def cursor(self): return RawCursor()
+        def commit(self): pass
+        def rollback(self): pass
+    class Pool:
+        def __init__(self): self.got=0; self.put=0
+        def getconn(self): self.got+=1; return Raw()
+        def putconn(self, conn): self.put+=1
+    pool=Pool()
+    conn=auth_app.PooledPostgresConnection(pool)
+    conn.__enter__()
+    conn.__exit__(None, None, None)
+    assert (pool.got, pool.put)==(1, 1)
+
+
+def test_get_pool_is_none_without_postgres(monkeypatch):
+    monkeypatch.setattr(auth_app, "USING_POSTGRES", False)
+    assert auth_app.get_pool() is None
+
+
 def test_api_sends_hardening_headers(client):
     response = client.get("/api/health")
     assert response.headers["X-Content-Type-Options"] == "nosniff"

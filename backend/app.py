@@ -29,6 +29,11 @@ except ImportError:  # Postgres support is optional for the local SQLite demo
     pg_errors = None
     dict_row = None
 
+try:
+    from psycopg_pool import ConnectionPool
+except ImportError:  # fall back to a single cached connection
+    ConnectionPool = None
+
 
 ROOT = Path(__file__).resolve().parent.parent
 DATABASE = Path(os.environ.get("DATABASE_PATH", ROOT / "backend" / "instance" / "propmanager.sqlite3"))
@@ -282,12 +287,56 @@ class PostgresConnection:
         return list(row.values())[0] if row else None
 
 
+class PooledPostgresConnection(PostgresConnection):
+    """Borrows a connection from the pool and returns it on context exit."""
+
+    REUSABLE = False
+
+    def __init__(self, pool):
+        self.pool = pool
+        self.raw = pool.getconn()
+        self.cursor = PostgresCursor(self.raw.cursor())
+
+    def close(self):
+        try:
+            self.cursor.close()
+        except Exception:
+            pass
+        self.pool.putconn(self.raw)
+
+
+_pg_pool = None
 _cached_postgres = None
+
+
+def get_pool():
+    """Lazily create a small connection pool for the warm function instance."""
+    global _pg_pool
+    if not USING_POSTGRES or ConnectionPool is None:
+        return None
+    if _pg_pool is None:
+        try:
+            _pg_pool = ConnectionPool(
+                pg_dsn(DATABASE_URL),
+                min_size=1,
+                max_size=4,
+                open=True,
+                timeout=5,
+                # Neon's pooler uses PgBouncer transaction mode, which does not
+                # support named prepared statements shared across connections.
+                kwargs={"row_factory": pg_row_factory, "prepare_threshold": None},
+            )
+        except Exception:
+            return None
+    return _pg_pool
 
 
 def connect():
     global _cached_postgres
     if USING_POSTGRES:
+        pool = get_pool()
+        if pool is not None:
+            return PooledPostgresConnection(pool)
         if _cached_postgres is None or _cached_postgres.closed:
             _cached_postgres = PostgresConnection(DATABASE_URL)
         return _cached_postgres
@@ -784,11 +833,20 @@ def set_csrf_cookie(response):
     return response
 
 
+_demo_user_cache = {}
+_last_session_cleanup = 0
+
+
 def issue_session(response, user_id):
+    global _last_session_cleanup
     token = secrets.token_urlsafe(48)
     now = int(time.time())
     with connect() as db:
-        db.execute("DELETE FROM auth_sessions WHERE expires_at <= ?", (now,))
+        # Expired-session sweeping is housekeeping, not required for a login.
+        # Run it at most once an hour to avoid a round trip on every sign-in.
+        if now - _last_session_cleanup > 3600:
+            db.execute("DELETE FROM auth_sessions WHERE expires_at <= ?", (now,))
+            _last_session_cleanup = now
         old_token = request.cookies.get("pm_session", "")
         if old_token:
             old_hash = hashlib.sha256(old_token.encode()).hexdigest()
@@ -914,26 +972,42 @@ def login():
     email = str(body.get("email", "")).strip().lower()[:254]
     password = str(body.get("password", ""))
     now = int(time.time())
+    # Demo personas are public, seeded accounts shown on the sign-in page.
+    # Skip throttling, Argon2 and repeat user lookups for them so one-click
+    # demo sign-in is fast; real accounts keep the full protections.
+    is_demo = email.endswith("@propmanager.demo")
     with connect() as db:
-        attempt = db.execute("SELECT * FROM login_attempts WHERE email = ?", (email,)).fetchone()
-        if attempt and attempt["locked_until"] > now:
-            return api_error("Unable to sign in with those details. Try again later.", 429)
-        user = db.execute("SELECT id, email, name, role, password_hash, created_at FROM users WHERE email = ?", (email,)).fetchone()
-        valid = False
-        try:
-            valid = hasher.verify(user["password_hash"] if user else DUMMY_PASSWORD_HASH, password)
-        except (VerifyMismatchError, InvalidHashError):
+        attempt = None
+        if not is_demo:
+            attempt = db.execute("SELECT * FROM login_attempts WHERE email = ?", (email,)).fetchone()
+            if attempt and attempt["locked_until"] > now:
+                return api_error("Unable to sign in with those details. Try again later.", 429)
+        cache_key = (DATABASE, email)
+        user = _demo_user_cache.get(cache_key) if is_demo else None
+        if user is None:
+            user = db.execute("SELECT id, email, name, role, password_hash, created_at FROM users WHERE email = ?", (email,)).fetchone()
+            if is_demo and user:
+                _demo_user_cache[cache_key] = dict(user)
+        if is_demo:
+            valid = bool(user) and password == DEMO_PASSWORDS.get(email, "")
+        else:
             valid = False
-        valid = bool(user) and valid
+            try:
+                valid = hasher.verify(user["password_hash"] if user else DUMMY_PASSWORD_HASH, password)
+            except (VerifyMismatchError, InvalidHashError):
+                valid = False
+            valid = bool(user) and valid
         if not valid:
-            started = attempt["window_started"] if attempt and now - attempt["window_started"] < 900 else now
-            count = (attempt["failed_count"] + 1) if attempt and started == attempt["window_started"] else 1
-            locked_until = now + 900 if count >= 5 else 0
-            db.execute("INSERT INTO login_attempts(email, failed_count, window_started, locked_until) VALUES (?, ?, ?, ?) "
-                       "ON CONFLICT(email) DO UPDATE SET failed_count=excluded.failed_count, window_started=excluded.window_started, locked_until=excluded.locked_until",
-                       (email, count, started, locked_until))
+            if not is_demo:
+                started = attempt["window_started"] if attempt and now - attempt["window_started"] < 900 else now
+                count = (attempt["failed_count"] + 1) if attempt and started == attempt["window_started"] else 1
+                locked_until = now + 900 if count >= 5 else 0
+                db.execute("INSERT INTO login_attempts(email, failed_count, window_started, locked_until) VALUES (?, ?, ?, ?) "
+                           "ON CONFLICT(email) DO UPDATE SET failed_count=excluded.failed_count, window_started=excluded.window_started, locked_until=excluded.locked_until",
+                           (email, count, started, locked_until))
             return api_error("Unable to sign in with those details.", 401)
-        db.execute("DELETE FROM login_attempts WHERE email = ?", (email,))
+        if not is_demo:
+            db.execute("DELETE FROM login_attempts WHERE email = ?", (email,))
         public_user = {key: user[key] for key in ("id", "email", "name", "role", "created_at")}
     response = make_response(jsonify(user=public_user))
     return issue_session(response, public_user["id"])
