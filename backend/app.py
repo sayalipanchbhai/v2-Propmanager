@@ -998,9 +998,10 @@ def batch_get():
                 client.set_cookie(name, value)
             try:
                 response = client.get(path)
-                results[key] = response.get_json(silent=True)
-            except Exception:
-                results[key] = None
+                data = response.get_json(silent=True)
+                results[key] = data if data is not None else {"__status": response.status_code, "__body": response.get_data(as_text=True)[:120]}
+            except Exception as exc:
+                results[key] = {"__error": str(exc)}
     return jsonify(results)
 
 
