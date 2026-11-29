@@ -3,6 +3,24 @@ import { request, currentUser, login, register, logout } from './apiClient.js';
 let cachePromise = null;
 let snapshot = { user: null, orgId: null, orgs: [] };
 
+const CACHE_KEY = 'pm_snapshot_v1';
+const CACHE_TTL_MS = 60_000;
+
+function readCachedSnapshot() {
+  try {
+    const raw = sessionStorage.getItem(CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed?.data || Date.now() - parsed.at > CACHE_TTL_MS) return null;
+    return parsed.data;
+  } catch { return null; }
+}
+
+function writeCachedSnapshot(data) {
+  try { sessionStorage.setItem(CACHE_KEY, JSON.stringify({ at: Date.now(), data })); }
+  catch { /* storage may be unavailable or full; loading still works */ }
+}
+
 export const auth = {
   currentUser: () => currentUser(),
   login,
@@ -12,7 +30,11 @@ export const auth = {
   get orgId() { return snapshot.orgId; },
 };
 
-export function invalidate() { cachePromise = null; snapshot = { user: null, orgId: null, orgs: [] }; }
+export function invalidate() {
+  cachePromise = null;
+  snapshot = { user: null, orgId: null, orgs: [] };
+  try { sessionStorage.removeItem(CACHE_KEY); } catch { /* ignore */ }
+}
 
 const cityOf = (address = '') => (address.split(',')[1] || address.split(',')[0] || 'India').trim();
 const ts = (seconds) => seconds ? new Date(seconds * 1000).toISOString() : null;
@@ -23,6 +45,12 @@ async function loadAll() {
   if (!user) {
     snapshot = { user: null, orgId: null, orgs: [] };
     return empty();
+  }
+  // A fresh cached snapshot avoids ~20 remote round trips on refresh/navigation.
+  const cached = readCachedSnapshot();
+  if (cached) {
+    snapshot = { user, orgId: cached.orgDetail?.id || null, orgs: cached.orgs || [] };
+    return cached;
   }
   // All independent reads run in parallel. Sequential serverless calls would
   // multiply cold-start and Postgres round-trip latency across the page load.
@@ -156,7 +184,7 @@ async function loadAll() {
   }));
 
   snapshot = { user, orgId, orgs };
-  return {
+  const result = {
     properties, units: unitsView, tenants, technicians, requests, visits,
     preventive: preventiveData.preventive || [], notifications, activity, documents, payments, meetings,
     leads: leads.leads, vendors: vendors.vendors, orgs,
@@ -170,6 +198,8 @@ async function loadAll() {
     } : null,
     analytics: dashboardData.summary || {}, orgAnalytics: orgDashboard.summary || {}, commissions: commissionsData.commissions || [],
   };
+  writeCachedSnapshot(result);
+  return result;
 }
 
 function empty() {
