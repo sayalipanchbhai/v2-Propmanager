@@ -906,6 +906,14 @@ def health():
     return jsonify(status="ok")
 
 
+@app.get("/api/debug/region")
+def debug_region():
+    host = DATABASE_URL.split("@")[-1].split("/")[0] if DATABASE_URL else ""
+    match = re.search(r"(us-east-\d|us-west-\d|ap-southeast-\d|ap-south-\d|eu-\w+-\d)", host)
+    return jsonify(neon_region=match.group(1) if match else "unknown",
+                   vercel_region=os.environ.get("VERCEL_REGION", "unknown"))
+
+
 @app.get("/api/health/ready")
 def health_ready():
     try:
