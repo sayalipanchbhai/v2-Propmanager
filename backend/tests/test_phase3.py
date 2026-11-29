@@ -115,6 +115,29 @@ def test_session_user_cache_skips_repeat_lookup(monkeypatch):
     assert len(calls) == 1
 
 
+def test_ai_config_provider_shortcuts():
+    key, url, model = auth_app.resolve_ai_config({"GEMINI_API_KEY": "gemini-key"})
+    assert key == "gemini-key"
+    assert "generativelanguage.googleapis.com" in url
+    assert model == "gemini-2.5-flash"
+
+    key, url, model = auth_app.resolve_ai_config({"GROQ_API_KEY": "groq-key"})
+    assert key == "groq-key"
+    assert "api.groq.com" in url
+    assert model == "llama-3.3-70b-versatile"
+
+    key, _, model = auth_app.resolve_ai_config({"AI_API_KEY": "explicit", "AI_MODEL": "custom"})
+    assert key == "explicit" and model == "custom"
+
+
+def test_ai_config_prefers_explicit_key():
+    key, url, _ = auth_app.resolve_ai_config({
+        "AI_API_KEY": "explicit", "GEMINI_API_KEY": "gemini", "AI_API_URL": "https://custom/v1/chat/completions",
+    })
+    assert key == "explicit"
+    assert url == "https://custom/v1/chat/completions"
+
+
 def test_api_sends_hardening_headers(client):
     response = client.get("/api/health")
     assert response.headers["X-Content-Type-Options"] == "nosniff"

@@ -67,10 +67,14 @@ Secrets must not be committed or pasted into chat.
 | `DATABASE_URL` | Neon **pooled** Postgres connection string. Required in production; the app adds `sslmode=require` and creates the schema on first boot. |
 | `COOKIE_SECURE` | `true` in production so session cookies are Secure. |
 | `SEED_TOKEN` | Optional secret guarding the one-time hosted seed endpoint. See below. |
-| `AI_API_URL` | Optional OpenAI-compatible chat endpoint; defaults to OpenAI. |
-| `AI_API_KEY` | Optional secret key, server-side only. Empty means the rule-based fallback is used. |
-| `AI_MODEL` | Optional model name, default `gpt-4o-mini`. |
-| `AI_TIMEOUT` | Optional request timeout in seconds, default `8`. |
+| `GEMINI_API_KEY` | Free-provider shortcut: sets the Gemini endpoint and model automatically. |
+| `GROQ_API_KEY` | Free-provider shortcut: sets the Groq endpoint and model automatically. |
+| `AI_API_URL` | Optional explicit OpenAI-compatible chat endpoint; overrides provider defaults. |
+| `AI_API_KEY` | Optional explicit key, server-side only. Takes precedence over provider keys. Empty means the rule-based fallback is used. |
+| `AI_MODEL` | Optional explicit model name. |
+| `AI_TIMEOUT` | Optional request timeout in seconds, default `12`. |
+
+See `docs/AI_SETUP.md` for step-by-step free-provider setup.
 
 Local-only frontend variables live in `.env`: `VITE_API_PROXY_TARGET`
 (default `http://127.0.0.1:5000`) and `VITE_DATA_MODE` (`api` or `demo`).

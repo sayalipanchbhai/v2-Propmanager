@@ -122,4 +122,4 @@ All 40 backend tests pass and the production build succeeds.
 
 ## Documentation
 
-See `docs/PRD.md` for scope and phase status, `docs/API.md` for endpoints, `docs/FEATURE_SCRIPT.md` for the demo walkthrough, `docs/DEPLOYMENT.md` and `docs/OPERATIONS.md` for hosting/backups, `docs/LEGAL_APPROACH.md` for the internal legal posture, and `docs/FIGMA_LOGO_PROMPT.md` for a ready-to-use brand/logo design prompt.
+See `docs/PRD.md` for scope and phase status, `docs/API.md` for endpoints, `docs/FEATURE_SCRIPT.md` for the demo walkthrough, `docs/DEPLOYMENT.md` and `docs/OPERATIONS.md` for hosting/backups, `docs/LEGAL_APPROACH.md` for the internal legal posture, `docs/FIGMA_LOGO_PROMPT.md` for a ready-to-use brand/logo design prompt, and `docs/AI_SETUP.md` for connecting a free AI provider.

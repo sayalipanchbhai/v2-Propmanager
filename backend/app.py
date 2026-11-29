@@ -45,10 +45,26 @@ INTEGRITY_ERRORS = (sqlite3.IntegrityError,) + ((pg_errors.UniqueViolation, pg_e
 # Secure cookies are the safe default for hosted deployments. Local HTTP
 # development must opt out explicitly with COOKIE_SECURE=false.
 COOKIE_SECURE = os.environ.get("COOKIE_SECURE", "true").lower() == "true"
-AI_API_URL = os.environ.get("AI_API_URL", "https://api.openai.com/v1/chat/completions").strip()
-AI_API_KEY = os.environ.get("AI_API_KEY", "").strip()
-AI_MODEL = os.environ.get("AI_MODEL", "gpt-4o-mini").strip() or "gpt-4o-mini"
-AI_TIMEOUT = float(os.environ.get("AI_TIMEOUT", "8") or 8)
+# AI is optional. Provide a generic OpenAI-compatible endpoint with
+# AI_API_KEY / AI_API_URL / AI_MODEL, or just set one free-provider key and the
+# endpoint and model defaults are filled in automatically.
+def resolve_ai_config(environ):
+    key = environ.get("AI_API_KEY", "").strip()
+    url = environ.get("AI_API_URL", "").strip()
+    model = environ.get("AI_MODEL", "").strip()
+    if key:
+        return key, url or "https://api.openai.com/v1/chat/completions", model or "gpt-4o-mini"
+    gemini = environ.get("GEMINI_API_KEY", "").strip()
+    if gemini:
+        return gemini, url or "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", model or "gemini-2.5-flash"
+    groq = environ.get("GROQ_API_KEY", "").strip()
+    if groq:
+        return groq, url or "https://api.groq.com/openai/v1/chat/completions", model or "llama-3.3-70b-versatile"
+    return "", url or "https://api.openai.com/v1/chat/completions", model or "gpt-4o-mini"
+
+
+AI_API_KEY, AI_API_URL, AI_MODEL = resolve_ai_config(os.environ)
+AI_TIMEOUT = float(os.environ.get("AI_TIMEOUT", "12") or 12)
 hasher = PasswordHasher()
 DUMMY_PASSWORD_HASH = hasher.hash(secrets.token_urlsafe(32))
 
