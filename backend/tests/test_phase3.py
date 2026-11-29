@@ -38,15 +38,17 @@ def test_postgres_cursor_execute_returns_wrapper():
     assert wrapper.executemany("SELECT 1", []) is wrapper
 
 
-def test_postgres_executescript_splits_statements():
-    class Cursor:
+def test_postgres_executescript_batches_statements():
+    class RawCursor:
         def __init__(self): self.calls=[]
         def execute(self, sql): self.calls.append(sql)
+    class Cursor:
+        def __init__(self): self._cursor=RawCursor()
     conn=auth_app.PostgresConnection.__new__(auth_app.PostgresConnection)
     conn.cursor=Cursor()
     conn.executescript("CREATE TABLE a (id INTEGER); CREATE TABLE b (id INTEGER);")
-    assert len(conn.cursor.calls)==2
-    assert "CREATE TABLE b" in conn.cursor.calls[1]
+    assert len(conn.cursor._cursor.calls)==1
+    assert "CREATE TABLE b" in conn.cursor._cursor.calls[0]
 
 
 def test_api_sends_hardening_headers(client):
