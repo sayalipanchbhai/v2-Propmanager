@@ -241,9 +241,10 @@ class PostgresConnection:
         return self.cursor.executemany(pg_sql(sql), seq)
 
     def executescript(self, sql):
-        for statement in pg_ddl(sql).split(";"):
-            if statement.strip():
-                self.cursor.execute(statement)
+        # psycopg accepts multiple statements in one execute when there are no
+        # parameters. Batching avoids one network round trip per statement,
+        # which is the dominant cost on serverless cold starts.
+        self.cursor._cursor.execute(pg_ddl(sql))
         return self.cursor
 
     def commit(self):
