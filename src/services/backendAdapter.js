@@ -2,13 +2,18 @@ import { request, currentUser, login, register, logout } from './apiClient.js';
 
 let cachePromise = null;
 let snapshot = { user: null, orgId: null, orgs: [] };
+let activeCacheKey = null;
 
-const CACHE_KEY = 'pm_snapshot_v1';
+const CACHE_PREFIX = 'pm_snapshot_v1_';
 const CACHE_TTL_MS = 60_000;
 
-function readCachedSnapshot() {
+// Per-persona keys keep demo accounts isolated: switching personas never
+// shows the previous persona's cached workspace.
+const cacheKeyFor = (user) => `${CACHE_PREFIX}${user.id || user.email}`;
+
+function readCachedSnapshot(key) {
   try {
-    const raw = sessionStorage.getItem(CACHE_KEY);
+    const raw = sessionStorage.getItem(key);
     if (!raw) return null;
     const parsed = JSON.parse(raw);
     if (!parsed?.data || Date.now() - parsed.at > CACHE_TTL_MS) return null;
@@ -16,14 +21,18 @@ function readCachedSnapshot() {
   } catch { return null; }
 }
 
-function writeCachedSnapshot(data) {
-  try { sessionStorage.setItem(CACHE_KEY, JSON.stringify({ at: Date.now(), data })); }
+function writeCachedSnapshot(key, data) {
+  try { sessionStorage.setItem(key, JSON.stringify({ at: Date.now(), data })); }
   catch { /* storage may be unavailable or full; loading still works */ }
 }
 
 export const auth = {
   currentUser: () => currentUser(),
-  login,
+  login: async (email, password) => {
+    cachePromise = null;
+    const user = await login(email, password);
+    return user;
+  },
   register,
   logout: async () => { await logout(); invalidate(); },
   get user() { return snapshot.user; },
@@ -33,7 +42,10 @@ export const auth = {
 export function invalidate() {
   cachePromise = null;
   snapshot = { user: null, orgId: null, orgs: [] };
-  try { sessionStorage.removeItem(CACHE_KEY); } catch { /* ignore */ }
+  if (activeCacheKey) {
+    try { sessionStorage.removeItem(activeCacheKey); } catch { /* ignore */ }
+    activeCacheKey = null;
+  }
 }
 
 const cityOf = (address = '') => (address.split(',')[1] || address.split(',')[0] || 'India').trim();
@@ -47,7 +59,8 @@ async function loadAll() {
     return empty();
   }
   // A fresh cached snapshot avoids ~20 remote round trips on refresh/navigation.
-  const cached = readCachedSnapshot();
+  activeCacheKey = cacheKeyFor(user);
+  const cached = readCachedSnapshot(activeCacheKey);
   if (cached) {
     snapshot = { user, orgId: cached.orgDetail?.id || null, orgs: cached.orgs || [] };
     return cached;
@@ -198,7 +211,7 @@ async function loadAll() {
     } : null,
     analytics: dashboardData.summary || {}, orgAnalytics: orgDashboard.summary || {}, commissions: commissionsData.commissions || [],
   };
-  writeCachedSnapshot(result);
+  writeCachedSnapshot(activeCacheKey, result);
   return result;
 }
 
