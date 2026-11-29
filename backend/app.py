@@ -835,6 +835,19 @@ def health():
     return jsonify(status="ok")
 
 
+@app.get("/api/debug/timing")
+def debug_timing():
+    marks = {}
+    t0 = time.time()
+    with connect() as db:
+        marks["connect_ms"] = round((time.time() - t0) * 1000)
+        for i in range(3):
+            t = time.time()
+            db.execute("SELECT 1").fetchone()
+            marks[f"query{i}_ms"] = round((time.time() - t) * 1000)
+    return jsonify(marks)
+
+
 @app.get("/api/health/ready")
 def health_ready():
     try:
