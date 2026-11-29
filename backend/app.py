@@ -227,9 +227,15 @@ class PostgresCursor:
 class PostgresConnection:
     """Small sqlite3-shaped wrapper so route code stays database-agnostic."""
 
+    REUSABLE = True
+
     def __init__(self, dsn):
         self.raw = psycopg.connect(pg_dsn(dsn), row_factory=pg_row_factory)
         self.cursor = PostgresCursor(self.raw.cursor())
+
+    @property
+    def closed(self):
+        return self.raw.closed
 
     def execute(self, sql, params=()):
         placeholders = re.sub(r"'(?:''|[^'])*'", "''", sql).count("?")
@@ -265,7 +271,10 @@ class PostgresConnection:
             self.rollback()
         else:
             self.commit()
-        self.close()
+        # Keep Postgres connections open so warm serverless invocations can
+        # reuse them instead of paying a new TLS handshake on every request.
+        if not getattr(self, "REUSABLE", False):
+            self.close()
 
     @property
     def lastrowid(self):
@@ -273,9 +282,15 @@ class PostgresConnection:
         return list(row.values())[0] if row else None
 
 
+_cached_postgres = None
+
+
 def connect():
+    global _cached_postgres
     if USING_POSTGRES:
-        return PostgresConnection(DATABASE_URL)
+        if _cached_postgres is None or _cached_postgres.closed:
+            _cached_postgres = PostgresConnection(DATABASE_URL)
+        return _cached_postgres
     try:
         DATABASE.parent.mkdir(parents=True, exist_ok=True)
     except OSError as exc:
