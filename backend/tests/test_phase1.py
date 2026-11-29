@@ -2,24 +2,6 @@ from backend import app as auth_app
 from backend.tests.conftest import create_broker, login, patch_json, post_json, register
 
 
-def test_batch_returns_read_route_results(client):
-    out = post_json(client, "/api/batch", {"paths": {
-        "health": "/api/health",
-        "properties": "/api/properties",
-    }})
-    assert out.status_code == 200
-    body = out.get_json()
-    assert body["health"] == {"status": "ok"}
-    assert "properties" in body["properties"]
-
-
-def test_batch_rejects_invalid_paths(client):
-    out = post_json(client, "/api/batch", {"paths": {"bad": 123}})
-    assert out.status_code == 200
-    assert out.get_json()["bad"] is None
-    assert post_json(client, "/api/batch", {"paths": []}).status_code == 400
-
-
 def test_property_search_filters_and_units(client):
     owner = client
     renter = auth_app.app.test_client()

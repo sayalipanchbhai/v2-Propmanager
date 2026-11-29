@@ -974,42 +974,6 @@ def json_body():
     return request.get_json(silent=True) or {}
 
 
-@app.post("/api/batch")
-def batch_get():
-    """Run several read-only GET routes in one request.
-
-    Serverless cold starts and remote Postgres round trips dominate page load.
-    The UI needs ~20 endpoints; batching them cuts that to one or two requests
-    while reusing the existing route handlers and their authorization checks.
-    """
-    csrf_error = require_csrf()
-    if csrf_error: return csrf_error
-    payload = json_body()
-    paths = payload.get("paths")
-    if not isinstance(paths, dict) or len(paths) > 60:
-        return api_error("Invalid batch request.", 400)
-    results = {}
-    with app.test_client() as client:
-        for key, path in paths.items():
-            if not isinstance(path, str) or not path.startswith("/"):
-                results[key] = None
-                continue
-            if not path.startswith("/api/"):
-                path = "/api/" + path.lstrip("/")
-            if path.startswith("/api/batch"):
-                results[key] = None
-                continue
-            for name, value in request.cookies.items():
-                client.set_cookie(name, value)
-            try:
-                response = client.get(path)
-                data = response.get_json(silent=True)
-                results[key] = data if data is not None else {"__status": response.status_code, "__body": response.get_data(as_text=True)[:120]}
-            except Exception as exc:
-                results[key] = {"__error": str(exc)}
-    return jsonify(results)
-
-
 @app.get("/api/properties")
 def list_properties():
     user = current_user()

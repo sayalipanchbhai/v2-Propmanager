@@ -24,55 +24,52 @@ async function loadAll() {
     snapshot = { user: null, orgId: null, orgs: [] };
     return empty();
   }
-  // Two batch calls replace ~20 individual requests. Each serverless request
-  // pays cold-start and Postgres round-trip costs, so fewer calls = faster UI.
-  const first = await request('/batch', { method: 'POST', body: JSON.stringify({ paths: {
-    properties: '/properties', applications: '/applications', tickets: '/tickets?sort=priority',
-    commissions: '/commissions', dashboard: '/dashboard', notifications: '/notifications?limit=100',
-    orgs: '/orgs', enquiries: '/enquiries', shortlists: '/shortlists', savedSearches: '/saved-searches',
-  } }) });
-  const propertiesData = first.properties || { properties: [] };
-  const applicationsData = first.applications || { applications: [] };
-  const ticketsData = first.tickets || { tickets: [] };
-  const commissionsData = first.commissions || { commissions: [] };
-  const dashboardData = first.dashboard || { summary: {} };
-  const notificationsData = first.notifications || { notifications: [] };
-  const orgsData = first.orgs || { organizations: [] };
-  const enquiries = first.enquiries || { enquiries: [] };
-  const shortlists = first.shortlists || { properties: [] };
-  const savedSearches = first.savedSearches || { searches: [] };
+  // All independent reads run in parallel. Sequential serverless calls would
+  // multiply cold-start and Postgres round-trip latency across the page load.
+  const safe = (promise, fallback) => promise.catch(() => fallback);
+  const [
+    propertiesData, applicationsData, ticketsData, commissionsData, dashboardData,
+    notificationsData, orgsData, enquiries, shortlists, savedSearches,
+  ] = await Promise.all([
+    request('/properties'), request('/applications'), request('/tickets?sort=priority'),
+    request('/commissions'), request('/dashboard'), request('/notifications?limit=100'),
+    safe(request('/orgs'), { organizations: [] }),
+    safe(request('/enquiries'), { enquiries: [] }),
+    safe(request('/shortlists'), { properties: [] }),
+    safe(request('/saved-searches'), { searches: [] }),
+  ]);
   const orgs = orgsData.organizations || [];
   const orgId = orgs[0]?.id || null;
 
-  const secondPaths = {};
-  propertiesData.properties.forEach((property, index) => {
-    secondPaths[`units_${index}`] = `/properties/${property.id}/units`;
-  });
-  if (orgId) {
-    Object.assign(secondPaths, {
-      audit: `/orgs/${orgId}/audit?limit=100`, leads: `/orgs/${orgId}/leads`,
-      vendors: `/orgs/${orgId}/vendors`, assignees: `/orgs/${orgId}/assignees`,
-      docs: `/orgs/${orgId}/documents`, preventive: `/orgs/${orgId}/preventive`,
-      terms: `/orgs/${orgId}/commission-terms`, settings: `/orgs/${orgId}/settings`,
-      orgDashboard: `/orgs/${orgId}/dashboard`,
-    });
-  }
-  const second = Object.keys(secondPaths).length
-    ? await request('/batch', { method: 'POST', body: JSON.stringify({ paths: secondPaths }) })
-    : {};
-  const units = propertiesData.properties.flatMap((property, index) =>
-    ((second[`units_${index}`] || {}).units || []).map((unit) => ({ ...unit, property_id: property.id }))
-  );
+  const unitsRaw = await Promise.all(propertiesData.properties.map((property) =>
+    safe(request(`/properties/${property.id}/units`).then((data) => (data.units || []).map((unit) => ({ ...unit, property_id: property.id }))), [])
+  ));
+  const units = unitsRaw.flat();
 
-  const audit = second.audit || { events: [] };
-  const leads = second.leads || { leads: [] };
-  const vendors = second.vendors || { vendors: [] };
-  const assignees = second.assignees || { assignees: [] };
-  const docsData = second.docs || { documents: [] };
-  const preventiveData = second.preventive || { preventive: [] };
-  const terms = second.terms || { terms: [] };
-  const settings = second.settings || { settings: {} };
-  const orgDashboard = second.orgDashboard || { summary: {} };
+  const orgReads = orgId ? {
+    audit: request(`/orgs/${orgId}/audit?limit=100`),
+    leads: request(`/orgs/${orgId}/leads`),
+    vendors: request(`/orgs/${orgId}/vendors`),
+    assignees: request(`/orgs/${orgId}/assignees`),
+    docs: request(`/orgs/${orgId}/documents`),
+    preventive: request(`/orgs/${orgId}/preventive`),
+    terms: request(`/orgs/${orgId}/commission-terms`),
+    settings: request(`/orgs/${orgId}/settings`),
+    orgDashboard: request(`/orgs/${orgId}/dashboard`),
+  } : {};
+  const orgKeys = Object.keys(orgReads);
+  const orgValues = await Promise.all(orgKeys.map((key) => safe(orgReads[key], {})));
+  const orgData = Object.fromEntries(orgKeys.map((key, index) => [key, orgValues[index]]));
+
+  const audit = orgData.audit || { events: [] };
+  const leads = orgData.leads || { leads: [] };
+  const vendors = orgData.vendors || { vendors: [] };
+  const assignees = orgData.assignees || { assignees: [] };
+  const docsData = orgData.docs || { documents: [] };
+  const preventiveData = orgData.preventive || { preventive: [] };
+  const terms = orgData.terms || { terms: [] };
+  const settings = orgData.settings || { settings: {} };
+  const orgDashboard = orgData.orgDashboard || { summary: {} };
 
   const accepted = applicationsData.applications.filter((row) => row.status === 'Accepted');
   const tenantIdFor = (propertyId, renterId) => accepted.find((row) => row.property_id === propertyId && row.renter_id === renterId)?.unit_id || '';
