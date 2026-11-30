@@ -24,7 +24,7 @@ npm run dev
 
 Open `http://localhost:5173`; `/api` is proxied to Flask. SQLite is used when `DATABASE_URL` is unset.
 
-Sample data is preloaded so every screen has content. Sign in with any of these accounts (password `Sample@2026`): `owner@sample.propmanager.test`, `broker@sample.propmanager.test`, `meera@sample.propmanager.test`, `arjun@sample.propmanager.test`, `tara@sample.propmanager.test`. Owners get a private workspace automatically on new signup; broker accounts are provisioned by the operator. The sidebar workspace selector switches between organizations, and owners/brokers can add properties, technicians, preventive schedules and maintenance requests from the UI. `Portfolio insights` uses live analytics data.
+Sample data is preloaded so every screen has content. Sign in with any of these accounts (password `OwnerDemo@2026`, `BrokerDemo@2026` or `RenterDemo@2026` respectively): `rohan.owner@propmanager.demo`, `asha.broker@propmanager.demo`, `meera.renter@propmanager.demo`, `arjun.renter@propmanager.demo`, `tara.renter@propmanager.demo`. Owners get a private workspace automatically on new signup; broker accounts are provisioned by the operator. The sidebar workspace selector switches between organizations, and owners/brokers can add properties, technicians, preventive schedules and maintenance requests from the UI. `Portfolio insights` uses live analytics data.
 
 ## Hosted deployment
 
