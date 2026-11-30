@@ -24,7 +24,7 @@ npm run dev
 
 Open `http://localhost:5173`; `/api` is proxied to Flask. SQLite is used when `DATABASE_URL` is unset.
 
-There are no demo accounts. Register as an owner or renter through the sign-in page. Broker accounts are provisioned by the operator.
+There are no demo accounts. Register as an owner or renter through the sign-in page; owners get a private workspace automatically. Broker accounts are provisioned by the operator. The sidebar workspace selector switches between organizations, and owners/brokers can add properties, technicians, preventive schedules and maintenance requests from the UI. `Portfolio insights` uses live analytics data.
 
 ## Hosted deployment
 

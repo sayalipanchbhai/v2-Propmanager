@@ -29,7 +29,7 @@ def test_org_creation_invitations_and_membership(client):
     assert created.get_json()["organization"]["member_role"] == "org_admin"
     assert other_owner.get(f"/api/orgs/{org_id}").status_code == 403
     assert broker.get(f"/api/orgs/{org_id}").status_code == 200
-    assert [row["id"] for row in owner.get("/api/orgs").get_json()["organizations"]] == [org_id]
+    assert org_id in [row["id"] for row in owner.get("/api/orgs").get_json()["organizations"]]
 
     invited = post_json(owner, f"/api/orgs/{org_id}/invitations", {
         "email": "manager@example.test", "role": "manager",

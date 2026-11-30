@@ -721,3 +721,7 @@ button.user-top{border:0;background:transparent;padding:0;cursor:pointer;color:i
 button.user-top:hover .user-top-name{text-decoration:underline}
 
 
+/* Workspace switcher */
+.workspace-select{padding-right:8px}
+.workspace-select .select{height:26px;max-width:170px;padding:0 6px;font-size:10px;border-color:transparent;background:transparent;color:inherit;box-shadow:none}
+.workspace-select .select option{color:#263342;background:#fff}

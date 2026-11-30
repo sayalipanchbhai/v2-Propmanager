@@ -3,12 +3,13 @@ import { request, currentUser, login, register, logout } from './apiClient.js';
 let cachePromise = null;
 let snapshot = { user: null, orgId: null, orgs: [] };
 let activeCacheKey = null;
+let activeOrgId = localStorage.getItem('pm-active-org') || '';
 
 const CACHE_PREFIX = 'pm_snapshot_v1_';
 const CACHE_TTL_MS = 60_000;
 
 // Per-user keys keep cached workspaces isolated between accounts.
-const cacheKeyFor = (user) => `${CACHE_PREFIX}${user.id || user.email}`;
+const cacheKeyFor = (user) => `${CACHE_PREFIX}${user.id || user.email}_${activeOrgId || 'personal'}`;
 
 function readCachedSnapshot(key) {
   try {
@@ -37,6 +38,15 @@ export const auth = {
   get user() { return snapshot.user; },
   get orgId() { return snapshot.orgId; },
 };
+
+export function setActiveOrg(id) {
+  activeOrgId = String(id || '');
+  if (activeOrgId) localStorage.setItem('pm-active-org', activeOrgId);
+  else localStorage.removeItem('pm-active-org');
+  invalidate();
+}
+
+export function activeOrganizationId() { return activeOrgId; }
 
 export function invalidate() {
   cachePromise = null;
@@ -69,7 +79,7 @@ async function loadAll() {
   const safe = (promise, fallback) => promise.catch(() => fallback);
   const [
     propertiesData, applicationsData, ticketsData, commissionsData, dashboardData,
-    notificationsData, orgsData, enquiries, shortlists, savedSearches,
+    notificationsData, orgsData, enquiries, shortlists, savedSearches, analyticsData,
   ] = await Promise.all([
     request('/properties'), request('/applications'), request('/tickets?sort=priority'),
     request('/commissions'), request('/dashboard'), request('/notifications?limit=100'),
@@ -77,12 +87,27 @@ async function loadAll() {
     safe(request('/enquiries'), { enquiries: [] }),
     safe(request('/shortlists'), { properties: [] }),
     safe(request('/saved-searches'), { searches: [] }),
+    safe(request('/analytics'), {}),
   ]);
   const orgs = orgsData.organizations || [];
-  const orgId = orgs[0]?.id || null;
+  if (activeOrgId && !orgs.some((org) => String(org.id) === String(activeOrgId))) activeOrgId = '';
+  const orgId = activeOrgId || orgs[0]?.id || null;
+  if (orgId) {
+    activeOrgId = String(orgId);
+    localStorage.setItem('pm-active-org', activeOrgId);
+  }
 
-  const unitsRaw = await Promise.all(propertiesData.properties.map((property) =>
-    safe(request(`/properties/${property.id}/units`).then((data) => (data.units || []).map((unit) => ({ ...unit, property_id: property.id }))), [])
+  const acceptedPropertyIds = applicationsData.applications.filter((row) => row.status === 'Accepted').map((row) => row.property_id);
+  const extraProperties = await Promise.all(acceptedPropertyIds.map((id) =>
+    safe(request(`/properties/${id}`).then((data) => data.property || null), null)
+  ));
+  const propertyRows = [...new Map([
+    ...propertiesData.properties.map((row) => [row.id, row]),
+    ...extraProperties.filter(Boolean).map((row) => [row.id, row]),
+  ]).values()];
+  const unitPropertyIds = [...new Set(propertyRows.map((property) => property.id))];
+  const unitsRaw = await Promise.all(unitPropertyIds.map((propertyId) =>
+    safe(request(`/properties/${propertyId}/units`).then((data) => (data.units || []).map((unit) => ({ ...unit, property_id: propertyId }))), [])
   ));
   const units = unitsRaw.flat();
 
@@ -114,7 +139,7 @@ async function loadAll() {
   const accepted = applicationsData.applications.filter((row) => row.status === 'Accepted');
   const tenantIdFor = (propertyId, renterId) => accepted.find((row) => row.property_id === propertyId && row.renter_id === renterId)?.unit_id || '';
 
-  const properties = propertiesData.properties.map((row) => {
+  const properties = propertyRows.map((row) => {
     const open = ticketsData.tickets.filter((ticket) => ticket.property_id === row.id && !['Resolved', 'Skipped'].includes(ticket.status));
     const urgent = open.filter((ticket) => ticket.priority === 'Urgent').length;
     return {
@@ -208,7 +233,7 @@ async function loadAll() {
       settings: settings.settings, leads: leads.leads, audit: audit.events,
       vendors: vendors.vendors,
     } : null,
-    analytics: dashboardData.summary || {}, orgAnalytics: orgDashboard.summary || {}, commissions: commissionsData.commissions || [],
+    analytics: analyticsData || {}, orgAnalytics: orgDashboard.summary || {}, commissions: commissionsData.commissions || [],
   };
   writeCachedSnapshot(activeCacheKey, result);
   return result;
@@ -234,14 +259,15 @@ const endpoints = {
 };
 
 export async function createRecord(collection, payload) {
+  const currentOrg = activeOrgId || snapshot.orgId || null;
   invalidate();
-  if (collection === 'requests') return request('/tickets', { method: 'POST', body: JSON.stringify({ property_id: payload.propertyId, title: payload.title, description: payload.description, category: payload.category, priority: payload.priority }) });
-  if (collection === 'properties') return request('/properties', { method: 'POST', body: JSON.stringify({ title: payload.name, address: payload.address, monthly_rent: payload.rent || 0, unit_count: payload.units || 1, image_url: payload.image || '', property_type: payload.propertyType || 'Apartment' }) });
+  if (collection === 'requests') return request('/tickets', { method: 'POST', body: JSON.stringify({ property_id: payload.propertyId, renter_id: payload.renterId || null, title: payload.title, description: payload.description, category: payload.category, priority: payload.priority }) });
+  if (collection === 'properties') return request('/properties', { method: 'POST', body: JSON.stringify({ title: payload.name, address: payload.address, monthly_rent: payload.rent || 0, unit_count: payload.units || 1, image_url: payload.image || '', property_type: payload.propertyType || 'Apartment', org_id: payload.orgId || activeOrgId || snapshot.orgId || null }) });
   if (collection === 'units') return request(`/properties/${payload.propertyId}/units`, { method: 'POST', body: JSON.stringify({ unit_label: payload.number, monthly_rent: payload.rent || 0 }) });
-  if (collection === 'technicians') return request(`/orgs/${snapshot.orgId}/vendors`, { method: 'POST', body: JSON.stringify({ name: payload.name, service_type: payload.trade }) });
-  if (collection === 'tenants') return request(`/orgs/${snapshot.orgId}/leads`, { method: 'POST', body: JSON.stringify({ name: payload.name, email: payload.email, phone: payload.phone || '', source: 'Manual' }) });
-  if (collection === 'documents') return request(`/orgs/${snapshot.orgId}/documents`, { method: 'POST', body: JSON.stringify({ name: payload.name, url: payload.url, property_id: payload.propertyId || 0, type: payload.type || 'PDF', size_label: payload.size || '—' }) });
-  if (collection === 'preventive') return request(`/orgs/${snapshot.orgId}/preventive`, { method: 'POST', body: JSON.stringify({ title: payload.title || payload.name, property_id: payload.propertyId || 0, frequency: payload.frequency || 'Monthly', next_date: Math.floor(new Date(payload.nextDate).getTime() / 1000) }) });
+  if (collection === 'technicians') return request(`/orgs/${currentOrg}/vendors`, { method: 'POST', body: JSON.stringify({ name: payload.name, service_type: payload.trade }) });
+  if (collection === 'tenants') return request(`/orgs/${currentOrg}/leads`, { method: 'POST', body: JSON.stringify({ name: payload.name, email: payload.email, phone: payload.phone || '', source: 'Manual' }) });
+  if (collection === 'documents') return request(`/orgs/${currentOrg}/documents`, { method: 'POST', body: JSON.stringify({ name: payload.name, url: payload.url, property_id: payload.propertyId || 0, type: payload.type || 'PDF', size_label: payload.size || '—' }) });
+  if (collection === 'preventive') return request(`/orgs/${currentOrg}/preventive`, { method: 'POST', body: JSON.stringify({ title: payload.title || payload.name, property_id: payload.propertyId || 0, frequency: payload.frequency || 'Monthly', next_date: Math.floor(new Date(payload.nextDate).getTime() / 1000), vendor_id: payload.vendorId || null }) });
   if (collection === 'feedback') return request(`/tickets/${payload.ticketId}/feedback`, { method: 'POST', body: JSON.stringify({ rating: payload.rating, comment: payload.comment || '' }) });
   if (collection === 'meetings') return request(`/properties/${payload.propertyId}/enquiries`, { method: 'POST', body: JSON.stringify({ message: payload.notes || '', visit_date: payload.startsAt || '' }) });
   return payload;

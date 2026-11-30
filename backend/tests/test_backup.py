@@ -13,6 +13,8 @@ def test_backup_and_restore_cli_round_trip(client, tmp_path, monkeypatch):
 
     with auth_app.connect() as db:
         assert db.execute("SELECT COUNT(*) FROM users").fetchone()[0] == 1
+        db.execute("DELETE FROM org_members")
+        db.execute("DELETE FROM organizations")
         db.execute("DELETE FROM users")
 
     result = runner.invoke(args=["restore", str(backup_path), "--yes"])
