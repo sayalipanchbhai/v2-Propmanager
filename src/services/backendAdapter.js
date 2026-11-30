@@ -7,8 +7,7 @@ let activeCacheKey = null;
 const CACHE_PREFIX = 'pm_snapshot_v1_';
 const CACHE_TTL_MS = 60_000;
 
-// Per-persona keys keep demo accounts isolated: switching personas never
-// shows the previous persona's cached workspace.
+// Per-user keys keep cached workspaces isolated between accounts.
 const cacheKeyFor = (user) => `${CACHE_PREFIX}${user.id || user.email}`;
 
 function readCachedSnapshot(key) {

@@ -2,18 +2,15 @@ from backend import app as auth_app
 from backend.tests.conftest import create_broker, login, patch_json, post_json, register
 
 
-def test_demo_login_fast_path(client):
-    with auth_app.connect() as db:
-        db.execute("INSERT INTO users(email,name,role,password_hash,created_at) VALUES(?,?,?,?,?)",
-                   (auth_app.DEMO_EMAILS["owner"], "Demo Owner", "owner",
-                    auth_app.hasher.hash("OwnerDemo@2026"), 1))
+def test_login_with_registered_account(client):
+    register(client, "owner@example.test", "owner", "Portfolio Owner")
     ok = post_json(client, "/api/auth/login", {
-        "email": auth_app.DEMO_EMAILS["owner"], "password": "OwnerDemo@2026",
+        "email": "owner@example.test", "password": "correct horse battery staple",
     })
     assert ok.status_code == 200
     assert ok.get_json()["user"]["role"] == "owner"
     bad = post_json(client, "/api/auth/login", {
-        "email": auth_app.DEMO_EMAILS["owner"], "password": "wrong",
+        "email": "owner@example.test", "password": "wrong",
     })
     assert bad.status_code == 401
 
@@ -129,32 +126,3 @@ def test_notifications_can_be_read_individually_and_in_bulk(client):
     assert patch_json(renter, f"/api/notifications/{notification_id}/read", {}).status_code == 200
     assert post_json(renter, "/api/notifications/read-all", {}).status_code == 200
     assert renter.get("/api/notifications").get_json()["unread"] == 0
-
-
-def test_hosted_seed_requires_token(client, monkeypatch):
-    monkeypatch.setattr(auth_app, "SEED_TOKEN", "secret-token")
-    assert post_json(client, "/api/admin/seed-demo", {}).status_code == 403
-    response = client.post("/api/admin/seed-demo", headers={"X-Seed-Token": "secret-token"})
-    # SQLite test client cannot use the hosted-only route, but it must not 500.
-    assert response.status_code in (400, 200)
-
-
-def test_seed_demo_cli_is_idempotent_and_resettable(client):
-    runner = auth_app.app.test_cli_runner()
-    first = runner.invoke(args=["seed-demo"])
-    assert first.exit_code == 0, first.output
-    with auth_app.connect() as db:
-        assert db.execute("SELECT COUNT(*) FROM properties").fetchone()[0] == 8
-        assert db.execute("SELECT COUNT(*) FROM maintenance_tickets").fetchone()[0] >= 8
-        assert db.execute("SELECT COUNT(*) FROM notifications").fetchone()[0] >= 5
-    assert login(auth_app.app.test_client(), auth_app.DEMO_EMAILS["owner"],
-                 auth_app.DEMO_PASSWORDS[auth_app.DEMO_EMAILS["owner"]]).status_code == 200
-
-    again = runner.invoke(args=["seed-demo"])
-    assert again.exit_code != 0
-    assert "already seeded" in again.output
-
-    reset = runner.invoke(args=["seed-demo", "--reset"])
-    assert reset.exit_code == 0, reset.output
-    with auth_app.connect() as db:
-        assert db.execute("SELECT COUNT(*) FROM users WHERE email LIKE '%@propmanager.demo'").fetchone()[0] == 5

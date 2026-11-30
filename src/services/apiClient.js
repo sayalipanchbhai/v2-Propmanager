@@ -28,7 +28,7 @@ export async function request(path, options = {}) {
   return data;
 }
 
-export const apiConfig = { baseUrl, mode: import.meta.env?.VITE_DATA_MODE || 'api' };
+export const apiConfig = { baseUrl, mode: 'api' };
 
 export async function currentUser() {
   try { return (await request('/auth/me')).user; }

@@ -861,7 +861,6 @@ def set_csrf_cookie(response):
     return response
 
 
-_demo_user_cache = {}
 _last_session_cleanup = 0
 
 
@@ -1001,42 +1000,26 @@ def login():
     email = str(body.get("email", "")).strip().lower()[:254]
     password = str(body.get("password", ""))
     now = int(time.time())
-    # Demo personas are public, seeded accounts shown on the sign-in page.
-    # Skip throttling, Argon2 and repeat user lookups for them so one-click
-    # demo sign-in is fast; real accounts keep the full protections.
-    is_demo = email.endswith("@propmanager.demo")
     with connect() as db:
-        attempt = None
-        if not is_demo:
-            attempt = db.execute("SELECT * FROM login_attempts WHERE email = ?", (email,)).fetchone()
-            if attempt and attempt["locked_until"] > now:
-                return api_error("Unable to sign in with those details. Try again later.", 429)
-        cache_key = (DATABASE, email)
-        user = _demo_user_cache.get(cache_key) if is_demo else None
-        if user is None:
-            user = db.execute("SELECT id, email, name, role, password_hash, created_at FROM users WHERE email = ?", (email,)).fetchone()
-            if is_demo and user:
-                _demo_user_cache[cache_key] = dict(user)
-        if is_demo:
-            valid = bool(user) and password == DEMO_PASSWORDS.get(email, "")
-        else:
+        attempt = db.execute("SELECT * FROM login_attempts WHERE email = ?", (email,)).fetchone()
+        if attempt and attempt["locked_until"] > now:
+            return api_error("Unable to sign in with those details. Try again later.", 429)
+        user = db.execute("SELECT id, email, name, role, password_hash, created_at FROM users WHERE email = ?", (email,)).fetchone()
+        valid = False
+        try:
+            valid = hasher.verify(user["password_hash"] if user else DUMMY_PASSWORD_HASH, password)
+        except (VerifyMismatchError, InvalidHashError):
             valid = False
-            try:
-                valid = hasher.verify(user["password_hash"] if user else DUMMY_PASSWORD_HASH, password)
-            except (VerifyMismatchError, InvalidHashError):
-                valid = False
-            valid = bool(user) and valid
+        valid = bool(user) and valid
         if not valid:
-            if not is_demo:
-                started = attempt["window_started"] if attempt and now - attempt["window_started"] < 900 else now
-                count = (attempt["failed_count"] + 1) if attempt and started == attempt["window_started"] else 1
-                locked_until = now + 900 if count >= 5 else 0
-                db.execute("INSERT INTO login_attempts(email, failed_count, window_started, locked_until) VALUES (?, ?, ?, ?) "
-                           "ON CONFLICT(email) DO UPDATE SET failed_count=excluded.failed_count, window_started=excluded.window_started, locked_until=excluded.locked_until",
-                           (email, count, started, locked_until))
+            started = attempt["window_started"] if attempt and now - attempt["window_started"] < 900 else now
+            count = (attempt["failed_count"] + 1) if attempt and started == attempt["window_started"] else 1
+            locked_until = now + 900 if count >= 5 else 0
+            db.execute("INSERT INTO login_attempts(email, failed_count, window_started, locked_until) VALUES (?, ?, ?, ?) "
+                       "ON CONFLICT(email) DO UPDATE SET failed_count=excluded.failed_count, window_started=excluded.window_started, locked_until=excluded.locked_until",
+                       (email, count, started, locked_until))
             return api_error("Unable to sign in with those details.", 401)
-        if not is_demo:
-            db.execute("DELETE FROM login_attempts WHERE email = ?", (email,))
+        db.execute("DELETE FROM login_attempts WHERE email = ?", (email,))
         public_user = {key: user[key] for key in ("id", "email", "name", "role", "created_at")}
     response = make_response(jsonify(user=public_user))
     return issue_session(response, public_user["id"])
@@ -2862,275 +2845,6 @@ def generate_commissions_command(month):
     except ValueError as exc:
         raise click.ClickException(str(exc))
     click.echo(f"Generated {count} commission entries for {month}.")
-
-
-DEMO_EMAILS = {
-    "broker": "asha.broker@propmanager.demo",
-    "owner": "rohan.owner@propmanager.demo",
-    "renter_a": "meera.renter@propmanager.demo",
-    "renter_b": "arjun.renter@propmanager.demo",
-    "renter_c": "tara.renter@propmanager.demo",
-}
-DEMO_PASSWORDS = {
-    DEMO_EMAILS["broker"]: "BrokerDemo@2026",
-    DEMO_EMAILS["owner"]: "OwnerDemo@2026",
-    DEMO_EMAILS["renter_a"]: "RenterDemo@2026",
-    DEMO_EMAILS["renter_b"]: "RenterDemo@2026",
-    DEMO_EMAILS["renter_c"]: "RenterDemo@2026",
-}
-STOCK_IMAGES = (
-    "https://images.unsplash.com/photo-1560448204-e02f11c3d0e2?auto=format&fit=crop&w=900&q=80",
-    "https://images.unsplash.com/photo-1522708323590-d24dbb6b0267?auto=format&fit=crop&w=900&q=80",
-    "https://images.unsplash.com/photo-1497366754035-f200968a6e72?auto=format&fit=crop&w=900&q=80",
-    "https://images.unsplash.com/photo-1502672260266-1c1ef2d93688?auto=format&fit=crop&w=900&q=80",
-    "https://images.unsplash.com/photo-1493809842364-78817add7ffb?auto=format&fit=crop&w=900&q=80",
-    "https://images.unsplash.com/photo-1555854877-bab0e564b8d5?auto=format&fit=crop&w=900&q=80",
-    "https://images.unsplash.com/photo-1497366811353-6870744d04b2?auto=format&fit=crop&w=900&q=80",
-    "https://images.unsplash.com/photo-1486406146926-c627a92ad1ab?auto=format&fit=crop&w=900&q=80",
-)
-
-
-def run_seed(reset=False, force=False, echo=print):
-    """Create demo users, stock-image listings, rentals, issues and notifications."""
-    init_db()
-    if COOKIE_SECURE and not force:
-        raise RuntimeError("Refusing to seed a hosted database. Set COOKIE_SECURE=false locally or pass --force.")
-    now = int(time.time())
-    day, hour = 86400, 3600
-
-    def add_user(email, name, role):
-        cursor = db.execute("INSERT INTO users(email,name,role,password_hash,created_at) VALUES(?,?,?,?,?)",
-                            (email, name, role, hasher.hash(DEMO_PASSWORDS[email]), now - 60 * day))
-        return cursor.lastrowid
-
-    def add_property(title, property_type, address, rent, units, image_index, status="Available"):
-        cursor = db.execute("""INSERT INTO properties(owner_id,title,property_type,address,description,monthly_rent,
-                               bedrooms,unit_count,status,image_url,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
-                            (owner_id, title, property_type, address, "Demo listing with verified units and broker coordination.",
-                             rent, 2 if property_type == "Apartment" else 1, units, status, STOCK_IMAGES[image_index], now - 45 * day))
-        property_id = cursor.lastrowid
-        prefix = {"Apartment": "Flat", "PG/Hostel": "Room", "Office/Commercial": "Suite"}[property_type]
-        for number in range(1, units + 1):
-            db.execute("INSERT INTO units(property_id,unit_label,monthly_rent,status,created_at) VALUES(?,?,?,'Available',?)",
-                       (property_id, f"{prefix} {100 + number}", rent, now - 45 * day))
-        return property_id
-
-    def add_application(property_id, renter_id, status, created_days, accepted_days=None,
-                        unit_number=None, message="", actor_id=None):
-        created = now - int(created_days * day)
-        accepted = now - int(accepted_days * day) if accepted_days is not None else None
-        unit_id = None
-        if unit_number:
-            unit = db.execute("SELECT id FROM units WHERE property_id=? ORDER BY id LIMIT 1 OFFSET ?",
-                              (property_id, unit_number - 1)).fetchone()
-            unit_id = unit["id"] if unit else None
-        if status == "Accepted" and unit_id:
-            db.execute("UPDATE units SET status='Rented' WHERE id=?", (unit_id,))
-        if status == "Accepted":
-            db.execute("UPDATE properties SET status='Rented' WHERE id=?", (property_id,))
-        cursor = db.execute("""INSERT INTO applications(property_id,renter_id,message,status,unit_id,accepted_at,ended_at,created_at)
-                               VALUES(?,?,?,?,?,?,NULL,?)""",
-                            (property_id, renter_id, message, status, unit_id,
-                             accepted if status == "Accepted" else None, created))
-        application_id = cursor.lastrowid
-        record_application_event(db, application_id, renter_id, "submitted", None, "Pending", message, created)
-        if status in ("Accepted", "Declined"):
-            record_application_event(db, application_id, actor_id or owner_id, "decision", "Pending", status, "", accepted or created)
-        return application_id
-
-    def add_ticket(property_id, renter_id, title, description, category, priority, status, hours_ago, note=""):
-        created = now - int(hours_ago * hour)
-        cursor = db.execute("""INSERT INTO maintenance_tickets(property_id,renter_id,title,description,category,priority,
-                               status,manager_note,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)""",
-                            (property_id, renter_id, title, description, category, priority, status, note, created, created))
-        ticket_id = cursor.lastrowid
-        db.execute("""INSERT INTO ticket_events(ticket_id,actor_id,event_type,new_status,note,created_at)
-                      VALUES(?,?,'created','Pending',?,?)""", (ticket_id, renter_id, title, created))
-        if status != "Pending":
-            db.execute("""INSERT INTO ticket_events(ticket_id,actor_id,event_type,old_status,new_status,note,created_at)
-                          VALUES(?,?,'status_changed','Pending',?,?,?)""", (ticket_id, broker_id, status, note, created + 300))
-        return ticket_id
-
-    with connect() as db:
-        if reset:
-            db.execute("DELETE FROM organizations WHERE created_by IN (SELECT id FROM users WHERE email LIKE '%@propmanager.demo')")
-            for email in DEMO_EMAILS.values():
-                user = db.execute("SELECT id FROM users WHERE email=?", (email,)).fetchone()
-                if not user:
-                    continue
-                user_id = user["id"]
-                db.execute("UPDATE properties SET verified_by=NULL WHERE verified_by=?", (user_id,))
-                db.execute("UPDATE org_invitations SET accepted_by=NULL WHERE accepted_by=?", (user_id,))
-                db.execute("DELETE FROM ticket_events WHERE actor_id=?", (user_id,))
-                db.execute("DELETE FROM application_events WHERE actor_id=?", (user_id,))
-                db.execute("DELETE FROM saved_searches WHERE user_id=?", (user_id,))
-                db.execute("DELETE FROM shortlists WHERE user_id=?", (user_id,))
-                db.execute("DELETE FROM enquiries WHERE renter_id=?", (user_id,))
-                db.execute("DELETE FROM ticket_photos WHERE uploaded_by=?", (user_id,))
-                db.execute("DELETE FROM users WHERE id=?", (user_id,))
-            db.execute("DELETE FROM demo_state WHERE key='demo_seeded'")
-        if db.execute("SELECT 1 FROM demo_state WHERE key='demo_seeded'").fetchone():
-            raise click.ClickException("Demo data is already seeded. Use --reset to recreate it.")
-
-        broker_id = add_user(DEMO_EMAILS["broker"], "Asha Mehta", "broker")
-        owner_id = add_user(DEMO_EMAILS["owner"], "Rohan Kapoor", "owner")
-        renter_a = add_user(DEMO_EMAILS["renter_a"], "Meera Iyer", "renter")
-        renter_b = add_user(DEMO_EMAILS["renter_b"], "Arjun Nair", "renter")
-        renter_c = add_user(DEMO_EMAILS["renter_c"], "Tara Deshmukh", "renter")
-
-        apartment = add_property("Lavender Apartments", "Apartment", "Baner, Pune", 32000, 4, 0, "Rented")
-        pg = add_property("Willow PG Rooms", "PG/Hostel", "Kothrud, Pune", 14500, 6, 1, "Rented")
-        office = add_property("Cedar Business Park", "Office/Commercial", "Hinjawadi, Pune", 185000, 3, 2, "Rented")
-        available = [
-            add_property("Sunrise Residency", "Apartment", "Koregaon Park, Pune", 28000, 3, 3),
-            add_property("Garden View Lofts", "Apartment", "FC Road, Pune", 36000, 4, 4),
-            add_property("Maple Staff Housing", "PG/Hostel", "Viman Nagar, Pune", 12000, 10, 5),
-            add_property("Orion Corporate Suites", "Office/Commercial", "Bandra, Mumbai", 240000, 5, 6),
-            add_property("Harbour Studio Homes", "Apartment", "Marine Drive, Mumbai", 52000, 2, 7),
-        ]
-
-        listing_extras = (
-            (18.5590, 73.7868, 'Parking,Lift,Security,Power backup', 'Semi-furnished', 64000, 1),
-            (18.5204, 73.8567, 'Wi-Fi,Laundry,Security,CCTV', 'Furnished', 29000, 1),
-            (18.6510, 73.7630, 'Parking,Lift,Conference room,Power backup', 'Unfurnished', 370000, 1),
-            (18.5370, 73.8950, 'Parking,Lift,Garden,Security', 'Unfurnished', 56000, 0),
-            (18.4650, 73.8650, 'Parking,Balcony,Lift,Security', 'Semi-furnished', 72000, 0),
-            (18.5470, 73.9130, 'Wi-Fi,Laundry,Mess,CCTV', 'Furnished', 24000, 0),
-            (19.0596, 72.8659, 'Parking,Lift,Reception,Power backup', 'Unfurnished', 480000, 0),
-            (18.9430, 72.8240, 'Sea view,Parking,Lift,Security', 'Furnished', 104000, 0),
-        )
-        for property_id, (lat, lng, amenities, furnished, deposit, verified) in zip(
-            (apartment, pg, office, *available), listing_extras
-        ):
-            db.execute("""UPDATE properties SET latitude=?,longitude=?,amenities=?,furnished=?,deposit_paise=?,
-                          available_from=?,verification_status=?,verified_at=?,verified_by=? WHERE id=?""",
-                       (lat, lng, amenities, furnished, deposit, now + 7 * day,
-                        "Verified" if verified else "Unverified", now - 20 * day if verified else None,
-                        broker_id if verified else None, property_id))
-
-        add_application(apartment, renter_a, "Accepted", 40, 38, 1, "Quiet professional, moving in next month.")
-        add_application(pg, renter_b, "Accepted", 20, 18, 1, "Looking for a room near the metro.")
-        add_application(pg, renter_c, "Accepted", 15, 14, 2, "Sharing with a colleague.")
-        add_application(office, renter_c, "Accepted", 10, 9, 1, "Small design team, two-year lease.")
-        add_application(available[0], renter_a, "Pending", 2, message="Interested in a second home.")
-        add_application(available[1], renter_b, "Declined", 3, accepted_days=2, message="Budget did not work out.")
-        add_application(available[2], renter_c, "Pending", 1, message="Staff accommodation enquiry.")
-
-        add_ticket(apartment, renter_a, "Lift making a noise", "The lift rattles between floors 2 and 3.",
-                   "Maintenance", "High", "In Progress", 36, "Technician visits tomorrow morning.")
-        add_ticket(apartment, renter_a, "Street light is out", "The street light outside the gate has been out for two nights.",
-                   "Neighbourhood safety", "Medium", "Resolved", 240, "Municipal repair completed.")
-        add_ticket(apartment, renter_a, "Kitchen tap leaking", "The kitchen tap drips continuously.",
-                   "Plumbing", "High", "Pending", 6)
-        add_ticket(pg, renter_b, "Main door lock jammed", "The main door lock jammed late at night.",
-                   "Personal safety", "Urgent", "Pending", 3)
-        add_ticket(pg, renter_b, "Bathroom tap dripping", "A tap in the common bathroom will not stop dripping.",
-                   "Plumbing", "Medium", "Pending", 20)
-        add_ticket(pg, renter_c, "Water heater stopped working", "The room geyser does not heat water.",
-                   "Appliance", "High", "In Progress", 48, "Electrician arranged with the owner.")
-        add_ticket(pg, renter_c, "Another leaking tap", "The tap in room 102 leaks all day.",
-                   "Plumbing", "Medium", "Pending", 22)
-        add_ticket(office, renter_c, "AC not cooling", "The conference room AC is not cooling.",
-                   "Appliance", "High", "Skipped", 96, "Owner is handling service outside PropManager.")
-        add_ticket(office, renter_c, "Security badge failed", "My access badge stopped working at the gate.",
-                   "Security/access", "Urgent", "Resolved", 120, "Badge reissued by reception.")
-
-        notify(db, broker_id, "ticket", "Urgent issue in queue", "Personal safety issue at Willow PG Rooms.", "/tickets/4", now - 3 * hour)
-        notify(db, owner_id, "application", "New rental application", "Meera Iyer applied for Sunrise Residency.", "/applications/5", now - 2 * day)
-        notify(db, renter_a, "decision", "Application accepted", "Your application for Lavender Apartments was accepted.", "/applications/1", now - 38 * day)
-        notify(db, renter_b, "ticket", "Issue in progress", "Lift noise is being handled by the broker.", "/tickets/1", now - 30 * hour)
-        notify(db, renter_c, "ticket", "Issue skipped", "AC not cooling was skipped with a reason.", "/tickets/8", now - 90 * hour)
-
-        db.execute("""INSERT INTO saved_searches(user_id,name,filters,is_alert,created_at)
-                      VALUES(?,?,'{"property_type":"PG/Hostel","max_rent":15000}',1,?)""", (renter_a, "PG rooms under 15k", now - 5 * day))
-        db.execute("""INSERT INTO saved_searches(user_id,name,filters,is_alert,created_at)
-                      VALUES(?,?,'{"location":"Pune","max_rent":40000}',1,?)""", (renter_b, "Pune homes under 40k", now - 3 * day))
-        db.execute("INSERT INTO shortlists(user_id,property_id,created_at) VALUES(?,?,?)", (renter_a, available[0], now - 2 * day))
-        db.execute("INSERT INTO shortlists(user_id,property_id,created_at) VALUES(?,?,?)", (renter_c, available[3], now - day))
-        db.execute("""INSERT INTO enquiries(property_id,renter_id,org_id,message,visit_date,status,created_at)
-                      VALUES(?,?,NULL,'Can I see this home this weekend?','Saturday 4pm','New',?)""",
-                   (available[0], renter_a, now - 2 * day))
-
-        org_cursor = db.execute("INSERT INTO organizations(name,slug,created_by,created_at) VALUES(?,?,?,?)",
-                                ("Northstar Property Partners", "northstar-property-partners", owner_id, now - 60 * day))
-        org_id = org_cursor.lastrowid
-        db.execute("INSERT INTO org_members(org_id,user_id,role,created_at) VALUES(?,?,'org_admin',?)", (org_id, owner_id, now - 60 * day))
-        db.execute("INSERT INTO org_members(org_id,user_id,role,created_at) VALUES(?,?,'broker',?)", (org_id, broker_id, now - 60 * day))
-        for property_id in (apartment, pg, office, available[3]):
-            db.execute("UPDATE properties SET org_id=? WHERE id=?", (org_id, property_id))
-        effective = int((datetime.now(timezone.utc).replace(day=1) - timedelta(days=45)).timestamp())
-        db.execute("INSERT INTO commission_terms(org_id,party,rate_basis_points,effective_from,created_at) VALUES(?,?,?,?,?)",
-                   (org_id, "owner", 900, effective, now - 45 * day))
-        db.execute("INSERT INTO commission_terms(org_id,party,rate_basis_points,effective_from,created_at) VALUES(?,?,?,?,?)",
-                   (org_id, "renter", 1000, effective, now - 45 * day))
-        db.execute("""INSERT INTO org_invitations(org_id,email,role,token_hash,expires_at,accepted_by,created_at)
-                      VALUES(?,?,'manager',?,?,NULL,?)""",
-                   (org_id, "ops@northstar.demo", hashlib.sha256(secrets.token_urlsafe(32).encode()).hexdigest(), now + 7 * 86400, now))
-        for name, email, phone, source, status, notes, days in (
-            ("Sunita Rao", "sunita@example.test", "98765 11111", "Referral", "Qualified", "Looking for a PG near Kothrud.", 9),
-            ("Vikram Sethi", "vikram@example.test", "", "Website", "New", "Interested in office floor.", 6),
-            ("Neha Patil", "neha@example.test", "98765 22222", "Referral", "Contacted", "Follow up on apartment budget.", 4),
-            ("Deepak Shah", "deepak@example.test", "", "Walk-in", "Converted", "Signed for Harbour Studio Homes.", 12),
-            ("Rina Kulkarni", "rina@example.test", "", "Website", "Lost", "Budget did not match.", 20),
-        ):
-            db.execute("""INSERT INTO leads(org_id,name,email,phone,source,status,notes,created_at,updated_at)
-                          VALUES(?,?,?,?,?,?,?,?,?)""",
-                       (org_id, name, email, phone, source, status, notes, now - days * day, now - days * day))
-        for name, property_id, kind in (
-            ('HVAC maintenance.pdf', apartment, 'PDF'),
-            ('Safety inspection.pdf', pg, 'PDF'),
-            ('Common area.jpg', office, 'JPG'),
-        ):
-            db.execute("""INSERT INTO documents(org_id,property_id,name,url,type,size_label,created_at)
-                          VALUES(?,?,?,?,?,?,?)""",
-                       (org_id, property_id, name, 'https://images.unsplash.com/photo-1454165804606-c3d57bc86b40?w=800', kind, '2.1 MB', now - 5 * day))
-        for title, property_id, frequency, vendor_id, days in (
-            ('Quarterly HVAC filter replacement', apartment, 'Every 3 months', None, 7),
-            ('Fire alarm & safety inspection', pg, 'Every 6 months', None, 12),
-            ('Common area deep clean', office, 'Monthly', None, 19),
-        ):
-            db.execute("""INSERT INTO preventive_maintenance(org_id,property_id,title,frequency,next_date,vendor_id,status,created_at)
-                          VALUES(?,?,?,?,?,?,'Scheduled',?)""",
-                       (org_id, property_id, title, frequency, now + days * day, vendor_id, now - day))
-        db.execute("INSERT INTO demo_state(key,value) VALUES('demo_seeded',?)",
-                   (datetime.now(timezone.utc).isoformat(),))
-
-    current_month = datetime.now(timezone.utc).strftime("%Y-%m")
-    previous_month = (datetime.now(timezone.utc).replace(day=1) - timedelta(days=1)).strftime("%Y-%m")
-    generate_commission_cycles(previous_month)
-    generate_commission_cycles(current_month)
-    with connect() as db:
-        rows = db.execute("SELECT id FROM commission_cycles ORDER BY id LIMIT 3").fetchall()
-        if rows: db.execute("UPDATE commission_cycles SET status='Paid' WHERE id=?", (rows[0]["id"],))
-        if len(rows) > 1: db.execute("UPDATE commission_cycles SET status='Waived' WHERE id=?", (rows[1]["id"],))
-    echo("Demo data seeded. Accounts:")
-    for key, email in DEMO_EMAILS.items():
-        echo(f"  {key:9s} {email}  /  {DEMO_PASSWORDS[email]}")
-
-
-SEED_TOKEN = os.environ.get("SEED_TOKEN", "").strip()
-
-
-@app.post("/api/admin/seed-demo")
-def hosted_seed():
-    """One-time hosted seeding, guarded by SEED_TOKEN. Keep the route if you want re-seeds."""
-    if not SEED_TOKEN or request.headers.get("X-Seed-Token") != SEED_TOKEN:
-        return api_error("Not allowed.", 403)
-    if not USING_POSTGRES:
-        return api_error("Hosted seed is for Postgres only.", 400)
-    try:
-        run_seed(reset=True, force=True, echo=lambda *_args, **_kwargs: None)
-    except Exception as exc:
-        return api_error(f"Seed failed: {exc}", 500)
-    return jsonify(status="seeded")
-
-
-@app.cli.command("seed-demo")
-@click.option("--reset", is_flag=True, help="Remove existing demo records before seeding.")
-@click.option("--force", is_flag=True, help="Allow seeding when COOKIE_SECURE=true (hosted database).")
-def seed_demo(reset, force):
-    """CLI wrapper around run_seed."""
-    run_seed(reset=reset, force=force, echo=click.echo)
 
 
 @app.cli.command("backup")
