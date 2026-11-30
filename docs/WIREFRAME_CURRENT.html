@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>PropManager — Current App Wireframe</title>
+<style>
+  :root{
+    --green:#365F53; --green-dark:#294B42; --paper:#FAFEF9; --canvas:#F0F4F0;
+    --ink:#263342; --muted:#6E7A74; --line:#DDE4DE; --amber:#B5884F; --navy:#314B66;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--canvas);color:var(--ink);font:14px/1.4 "DM Sans",Arial,sans-serif;padding:32px}
+  header{max-width:1400px;margin:0 auto 28px}
+  .eyebrow{color:var(--green);font-size:11px;font-weight:700;letter-spacing:1.2px;text-transform:uppercase}
+  h1{font:700 34px/1.15 Manrope,Arial,sans-serif;margin:8px 0 6px;letter-spacing:-1px}
+  header p{color:var(--muted);margin:0;max-width:780px}
+  .grid{max-width:1400px;margin:auto;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px}
+  .frame{background:var(--paper);border:1px solid var(--line);border-radius:16px;overflow:hidden;box-shadow:0 12px 36px rgba(33,48,43,.05)}
+  .frame.wide{grid-column:1/-1}
+  .cap{padding:12px 16px;border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between}
+  .cap b{font:700 13px Manrope,Arial,sans-serif;color:var(--green-dark)}
+  .cap span{font-size:10px;color:var(--muted)}
+  .screen{padding:16px;min-height:260px;background:#fff}
+  .topbar{display:flex;align-items:center;gap:10px;padding-bottom:12px;border-bottom:1px solid var(--line);margin-bottom:14px}
+  .brand{font:800 13px Manrope;color:var(--green)}
+  .brand i{display:inline-grid;place-items:center;width:24px;height:24px;border-radius:7px;background:var(--green);color:#fff;font-style:normal;margin-right:7px}
+  .crumb{color:var(--muted);font-size:10px}
+  .spacer{flex:1}
+  .pill{border:1px solid var(--line);border-radius:20px;padding:5px 10px;font-size:10px;color:var(--muted)}
+  .btn{border:1px solid var(--green);background:var(--green);color:#fff;border-radius:8px;padding:7px 12px;font-size:10px;font-weight:700}
+  .btn.alt{background:#fff;color:var(--green)}
+  .side{display:grid;grid-template-columns:150px 1fr;gap:14px}
+  nav{border-right:1px solid var(--line);padding-right:12px;display:grid;gap:6px;align-content:start}
+  nav a{font-size:10px;color:var(--muted);padding:7px 9px;border-radius:6px}
+  nav a.on{background:var(--canvas);color:var(--green-dark);font-weight:700}
+  .title{font:700 22px/1.2 Manrope,Arial,sans-serif;margin:0 0 4px;letter-spacing:-.5px}
+  .sub{color:var(--muted);font-size:10px;margin:0 0 14px}
+  .metrics{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:12px}
+  .metric{border:1px solid var(--line);border-radius:9px;padding:10px;background:var(--paper)}
+  .metric small{display:block;color:var(--muted);font-size:9px}
+  .metric b{display:block;font:700 20px Manrope;margin-top:4px;color:var(--green-dark)}
+  .banner{background:var(--green-dark);color:#fff;border-radius:10px;padding:14px;margin-bottom:12px}
+  .banner b{font:700 15px Manrope}
+  .banner p{font-size:10px;opacity:.8;margin:5px 0 0}
+  .list{border:1px solid var(--line);border-radius:9px;overflow:hidden}
+  .row{display:grid;grid-template-columns:1.6fr .8fr .6fr .6fr;gap:8px;padding:9px 11px;border-bottom:1px solid var(--line);font-size:10px;align-items:center}
+  .row:last-child{border-bottom:0}
+  .row.head{background:var(--canvas);color:var(--muted);font-size:9px;text-transform:uppercase;letter-spacing:.5px}
+  .tag{display:inline-block;padding:3px 7px;border-radius:12px;background:#edf2ee;color:var(--green-dark);font-size:9px;font-weight:700}
+  .tag.amber{background:#fbf3e7;color:#a87c3f}
+  .tag.coral{background:#fbefed;color:#b46758}
+  .cards{display:grid;grid-template-columns:repeat(3,1fr);gap:9px}
+  .card{border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--paper)}
+  .card .img{height:58px;background:linear-gradient(135deg,#cad8cf,#e9e2d6)}
+  .card .body{padding:9px}
+  .card b{font-size:10px;display:block}
+  .card small{font-size:9px;color:var(--muted)}
+  .map{height:210px;border:1px solid var(--line);border-radius:10px;background:
+      radial-gradient(circle at 30% 45%,#9fbda8 0 7px,transparent 8px),
+      radial-gradient(circle at 55% 60%,#9fbda8 0 9px,transparent 10px),
+      radial-gradient(circle at 72% 35%,#9fbda8 0 6px,transparent 7px),
+      linear-gradient(120deg,#e8efec,#dbe7e6);position:relative}
+  .map:after{content:'● listings · Pune / Mumbai';position:absolute;left:12px;bottom:10px;font-size:9px;color:var(--green-dark)}
+  .board{display:grid;grid-template-columns:repeat(3,1fr);gap:9px}
+  .col{background:var(--canvas);border:1px solid var(--line);border-radius:9px;padding:9px;min-height:160px}
+  .col b{font-size:10px;display:block;margin-bottom:8px}
+  .kk{background:#fff;border:1px solid var(--line);border-radius:7px;padding:8px;margin-bottom:7px;font-size:9px}
+  .form{display:grid;grid-template-columns:1fr 1fr;gap:9px}
+  .field{border:1px solid var(--line);border-radius:7px;padding:8px;background:var(--paper)}
+  .field small{display:block;color:var(--muted);font-size:8px;text-transform:uppercase;letter-spacing:.5px}
+  .field span{font-size:10px}
+  .field.full{grid-column:1/-1}
+  footer{max-width:1400px;margin:26px auto 0;color:var(--muted);font-size:11px}
+  @media(max-width:900px){.grid{grid-template-columns:1fr}.frame.wide{grid-column:auto}.side{grid-template-columns:1fr}nav{display:none}}
+</style>
+</head>
+<body>
+<header>
+  <div class="eyebrow">PropManager · current app</div>
+  <h1>Wireframe — all major screens</h1>
+  <p>Low-fidelity structure of the live public build. Same design language: deep green, off-white, sage, amber. Sample data is preloaded, so every screen has content.</p>
+</header>
+
+<div class="grid">
+  <section class="frame wide">
+    <div class="cap"><b>01 · Landing / sign-in</b><span>public front door · no demo buttons</span></div>
+    <div class="screen">
+      <div class="topbar"><div class="brand"><i>⌂</i>propmanager</div><div class="spacer"></div><a class="pill">Why</a><a class="pill">Who it's for</a><a class="pill">How it works</a><span class="pill">Sign in</span></div>
+      <div class="banner" style="background:var(--navy)"><b>Property care, without the chaos.</b><p>Repairs, people and progress in one thoughtful place.</p></div>
+      <div class="cards" style="grid-template-columns:repeat(3,1fr)">
+        <div class="card"><div class="img"></div><div class="body"><b>At home</b><small>Report it. Follow along.</small></div></div>
+        <div class="card"><div class="img"></div><div class="body"><b>On the team</b><small>Coordinate. Keep it moving.</small></div></div>
+        <div class="card"><div class="img"></div><div class="body"><b>Looking after it</b><small>See progress. Review decisions.</small></div></div>
+      </div>
+      <div style="margin-top:12px" class="form">
+        <div class="field"><small>Create account</small><span>Name · workspace · role · email · password</span></div>
+        <div class="field"><small>Sign in</small><span>Email · password → role-based home</span></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="frame">
+    <div class="cap"><b>02 · Owner dashboard</b><span>portfolio overview</span></div>
+    <div class="screen">
+      <div class="topbar"><div class="brand"><i>⌂</i>propmanager</div><span class="crumb">Workspace / Owner</span><div class="spacer"></div><span class="pill">Workspace selector ▾</span><span class="btn">+ New request</span></div>
+      <div class="side">
+        <nav><a class="on">Portfolio overview</a><a>Repair activity</a><a>My properties</a><a>Applications</a><a>Technicians</a><a>Preventive care</a><a>Organizations</a><a>Insights</a><a>Documents</a><a>Settings</a></nav>
+        <div>
+          <p class="title">Good morning, Rohan</p><p class="sub">Your property portfolio, repair decisions and care updates in one clear view.</p>
+          <div class="banner"><b>Care you can see. Decisions you can trust.</b><p>8 properties · Review repair activity →</p></div>
+          <div class="metrics"><div class="metric"><small>Properties</small><b>8</b></div><div class="metric"><small>In progress</small><b>6</b></div><div class="metric"><small>On track</small><b>7</b></div></div>
+          <div class="list"><div class="row head"><span>Property</span><span>Homes</span><span>Open</span><span>Health</span></div><div class="row"><span>Lavender Apartments</span><span>4</span><span>2</span><span><i class="tag">92%</i></span></div><div class="row"><span>Willow PG Rooms</span><span>6</span><span>4</span><span><i class="tag amber">76%</i></span></div></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="frame">
+    <div class="cap"><b>03 · Properties + map</b><span>search · filters · shortlist · add property</span></div>
+    <div class="screen">
+      <div class="topbar"><div class="brand"><i>⌂</i>propmanager</div><span class="crumb">Workspace / Properties</span><div class="spacer"></div><span class="btn">+ Add property</span><span class="pill">List</span><span class="pill">Map</span></div>
+      <div class="map"></div>
+      <div style="display:flex;gap:8px;margin:10px 0"><span class="pill">Search homes…</span><span class="pill">All types ▾</span><span class="pill">Max rent</span><span class="pill">Verified only</span><span class="btn alt">Save this search</span></div>
+      <div class="cards"><div class="card"><div class="img"></div><div class="body"><b>Lavender Apartments</b><small>4 homes · ₹32,000 · Verified</small></div></div><div class="card"><div class="img"></div><div class="body"><b>Harbour Studio Homes</b><small>2 homes · ₹28,000</small></div></div><div class="card"><div class="img"></div><div class="body"><b>Cedar Business Park</b><small>3 suites · ₹1,85,000</small></div></div></div>
+    </div>
+  </section>
+
+  <section class="frame">
+    <div class="cap"><b>04 · Broker operations</b><span>priority queue + board</span></div>
+    <div class="screen">
+      <div class="topbar"><div class="brand"><i>⌂</i>propmanager</div><span class="crumb">Workspace / Maintenance requests</span><div class="spacer"></div><span class="btn">+ Create request</span></div>
+      <div style="display:flex;gap:8px;margin-bottom:10px"><span class="pill">Search requests…</span><span class="pill">All statuses ▾</span><span class="pill">All priorities ▾</span><span class="pill">All properties ▾</span><span class="pill">Sort: Priority ▾</span></div>
+      <div class="list"><div class="row head"><span>Request</span><span>Property</span><span>Priority</span><span>Status</span></div><div class="row"><span>Security badge failed</span><span>Cedar Business Park</span><span><i class="tag coral">Urgent</i></span><span>Resolved</span></div><div class="row"><span>Main door lock jammed</span><span>Willow PG Rooms</span><span><i class="tag coral">Urgent</i></span><span>Pending</span></div><div class="row"><span>AC not cooling</span><span>Cedar Business Park</span><span><i class="tag amber">High</i></span><span>Resolved</span></div></div>
+      <div class="board" style="margin-top:12px"><div class="col"><b>Pending</b><div class="kk">Main door lock jammed</div><div class="kk">Water heater not working</div></div><div class="col"><b>In Progress</b><div class="kk">Kitchen sink leaking</div></div><div class="col"><b>Resolved / Skipped</b><div class="kk">AC not cooling</div><div class="kk">Hallway light flickering</div></div></div>
+    </div>
+  </section>
+
+  <section class="frame">
+    <div class="cap"><b>05 · Renter portal</b><span>home · report a problem · ledger</span></div>
+    <div class="screen">
+      <div class="topbar"><div class="brand"><i>⌂</i>propmanager</div><span class="crumb">Workspace / My home</span><div class="spacer"></div><span class="btn">+ Report a problem</span></div>
+      <p class="title">Good morning, Meera</p><p class="sub">Your home matters. See updates, visits and repairs in one calm place.</p>
+      <div class="metrics"><div class="metric"><small>Active requests</small><b>2</b></div><div class="metric"><small>Next visit</small><b>—</b></div><div class="metric"><small>Resolved</small><b>1</b></div></div>
+      <div class="banner"><b>Willow Creek Residences</b><p>Hyderabad · 2 bedrooms · Semi-furnished · ₹28,500 / month</p></div>
+      <div class="form"><div class="field full"><small>Report a problem</small><span>Property · unit · category · importance · description · photo</span></div><div class="field"><small>My applications</small><span>Accepted · Pending timelines</span></div><div class="field"><small>Commission ledger</small><span>Monthly obligations — no money collected</span></div></div>
+    </div>
+  </section>
+
+  <section class="frame">
+    <div class="cap"><b>06 · Organizations + insights</b><span>team · leads · terms · analytics</span></div>
+    <div class="screen">
+      <div class="topbar"><div class="brand"><i>⌂</i>propmanager</div><span class="crumb">Workspace / Northstar Property Partners</span><div class="spacer"></div><span class="pill">org_admin ▾</span></div>
+      <div class="metrics"><div class="metric"><small>Properties</small><b>4</b></div><div class="metric"><small>Units</small><b>18</b></div><div class="metric"><small>Occupancy</small><b>22%</b></div><div class="metric"><small>Open issues</small><b>6</b></div></div>
+      <div class="cards" style="grid-template-columns:repeat(2,1fr)">
+        <div class="card"><div class="body"><b>Team members</b><small>Invite by email · roles · members list</small></div></div>
+        <div class="card"><div class="body"><b>Commission terms</b><small>Owner 9% · Renter 10% · effective dates</small></div></div>
+        <div class="card"><div class="body"><b>Owner leads</b><small>Website enquiries + manual leads · CSV</small></div></div>
+        <div class="card"><div class="body"><b>Insights</b><small>Live charts: status, category, property mix, commissions</small></div></div>
+      </div>
+    </div>
+  </section>
+</div>
+
+<footer>PropManager · current public build · generated for OJT submission · Aranya Datta</footer>
+</body>
+</html>

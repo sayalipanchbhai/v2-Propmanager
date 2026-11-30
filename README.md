@@ -39,4 +39,4 @@ npm run build
 
 ## Documentation
 
-`docs/API.md` — endpoints. `docs/PRD.md` — scope. `docs/OPERATIONS.md` — operations. `docs/DEPLOYMENT.md` — hosting. `docs/LEGAL_APPROACH.md` — internal legal posture. `docs/FIGMA_LOGO_PROMPT.md` — brand prompt, and `ppt/PropManager_Starter_5.pptx` — a five-slide starter deck in the same design language (regenerate with `ppt/build_starter.py`).
+`docs/API.md` — endpoints. `docs/PRD.md` — scope. `docs/OPERATIONS.md` — operations. `docs/DEPLOYMENT.md` — hosting. `docs/LEGAL_APPROACH.md` — internal legal posture. `docs/FIGMA_LOGO_PROMPT.md` — brand prompt, `docs/WIREFRAME_CURRENT.html` — visual wireframe of every major screen in the live app, and `ppt/PropManager_Starter_5.pptx` — a five-slide starter deck in the same design language (regenerate with `ppt/build_starter.py`).
