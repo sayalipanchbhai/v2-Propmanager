@@ -725,3 +725,7 @@ button.user-top:hover .user-top-name{text-decoration:underline}
 .workspace-select{padding-right:8px}
 .workspace-select .select{height:26px;max-width:170px;padding:0 6px;font-size:10px;border-color:transparent;background:transparent;color:inherit;box-shadow:none}
 .workspace-select .select option{color:#263342;background:#fff}
+/* Icon alignment inside buttons */
+.icon{display:inline-flex;align-items:center;justify-content:center;line-height:0;flex:none}
+.btn{line-height:1;white-space:nowrap;vertical-align:middle}
+.btn .icon{margin-right:1px}
