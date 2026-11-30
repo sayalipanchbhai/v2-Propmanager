@@ -729,3 +729,17 @@ button.user-top:hover .user-top-name{text-decoration:underline}
 .icon{display:inline-flex;align-items:center;justify-content:center;line-height:0;flex:none}
 .btn{line-height:1;white-space:nowrap;vertical-align:middle}
 .btn .icon{margin-right:1px}
+/* Top-corner workspace property dropdown */
+.workspace-top{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);background:#fff;border-radius:8px;padding:6px 9px;font-size:10px;font-weight:700;color:var(--green-dark);max-width:210px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.workspace-top .icon svg{width:12px;height:12px}
+.workspace-pop{position:absolute;left:0;top:46px;width:410px;max-width:calc(100vw - 40px);background:#fff;border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);z-index:45;padding:14px;animation:rise .16s}
+.workspace-pop-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px}
+.workspace-pop-head b{display:block;font:700 13px Manrope;color:var(--green-dark)}
+.workspace-pop-head small{display:block;color:var(--muted);font-size:9px;margin-top:3px}
+.workspace-pop-head .btn{height:30px;padding:0 10px;font-size:9px}
+.workspace-pop-list{display:grid;gap:6px;max-height:330px;overflow:auto}
+.workspace-pop-item{display:grid;grid-template-columns:44px 1fr auto;align-items:center;gap:10px;text-align:left;border:1px solid var(--line);background:#fafbf9;border-radius:9px;padding:7px}
+.workspace-pop-item:hover{background:var(--sage-2);border-color:var(--green)}
+.workspace-pop-img{width:44px;height:36px;border-radius:6px;background-size:cover;background-position:center;background-color:var(--sage)}
+.workspace-pop-item b{display:block;font-size:10px;color:var(--ink)}
+.workspace-pop-item small{display:block;font-size:9px;color:var(--muted);margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
