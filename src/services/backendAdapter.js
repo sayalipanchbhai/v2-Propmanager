@@ -30,6 +30,8 @@ export const auth = {
   currentUser: () => currentUser(),
   login: async (email, password) => {
     cachePromise = null;
+    localStorage.removeItem('pm-active-org');
+    invalidate();
     const user = await login(email, password);
     return user;
   },
@@ -259,7 +261,9 @@ const endpoints = {
 };
 
 export async function createRecord(collection, payload) {
-  const currentOrg = activeOrgId || snapshot.orgId || null;
+  const currentOrg = snapshot.orgs?.some((o) => String(o.id) === String(activeOrgId))
+    ? activeOrgId
+    : (snapshot.orgs?.[0]?.id || snapshot.orgId || activeOrgId || null);
   invalidate();
   if (collection === 'requests') return request('/tickets', { method: 'POST', body: JSON.stringify({ property_id: payload.propertyId, renter_id: payload.renterId || null, title: payload.title, description: payload.description, category: payload.category, priority: payload.priority }) });
   if (collection === 'properties') return request('/properties', { method: 'POST', body: JSON.stringify({ title: payload.name, address: payload.address, monthly_rent: payload.rent || 0, unit_count: payload.units || 1, image_url: payload.image || '', property_type: payload.propertyType || 'Apartment', org_id: payload.orgId || activeOrgId || snapshot.orgId || null }) });
