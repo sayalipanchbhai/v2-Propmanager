@@ -275,7 +275,8 @@ function runExclusive(button,label,task){
   const html=button.innerHTML;
   button.disabled=true;
   button.innerHTML=`<span class="spinner"></span>${label}`;
-  const run=actionChain.then(task);
+  const start=Date.now();
+  const run=actionChain.then(task).then((result)=>new Promise((resolve)=>setTimeout(()=>resolve(result),Math.max(0,350-(Date.now()-start)))));
   actionChain=run.catch(()=>{});
   return run.finally(()=>{button.disabled=false;button.innerHTML=html;});
 }
