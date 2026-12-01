@@ -743,3 +743,8 @@ button.user-top:hover .user-top-name{text-decoration:underline}
 .workspace-pop-img{width:44px;height:36px;border-radius:6px;background-size:cover;background-position:center;background-color:var(--sage)}
 .workspace-pop-item b{display:block;font-size:10px;color:var(--ink)}
 .workspace-pop-item small{display:block;font-size:9px;color:var(--muted);margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* Busy state for submit buttons */
+.btn:disabled{opacity:.72;cursor:wait;transform:none}
+.spinner{display:inline-block;width:12px;height:12px;margin-right:7px;border:2px solid rgba(255,255,255,.45);border-top-color:#fff;border-radius:50%;vertical-align:-2px;animation:spin .7s linear infinite}
+.btn-secondary .spinner,.btn-quiet .spinner{border-color:rgba(40,75,60,.25);border-top-color:var(--green)}
+@keyframes spin{to{transform:rotate(360deg)}}
