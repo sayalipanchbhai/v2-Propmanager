@@ -53,10 +53,8 @@ export function activeOrganizationId() { return activeOrgId; }
 export function invalidate() {
   cachePromise = null;
   snapshot = { user: null, orgId: null, orgs: [] };
-  if (activeCacheKey) {
-    try { sessionStorage.removeItem(activeCacheKey); } catch { /* ignore */ }
-    activeCacheKey = null;
-  }
+  try { Object.keys(sessionStorage).filter((key) => key.startsWith(CACHE_PREFIX)).forEach((key) => sessionStorage.removeItem(key)); } catch { /* ignore */ }
+  activeCacheKey = null;
 }
 
 const cityOf = (address = '') => (address.split(',')[1] || address.split(',')[0] || 'India').trim();
