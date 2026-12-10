@@ -50,6 +50,17 @@ export function invalidate() {
   }
 }
 
+async function organizationIdForWrite() {
+  if (snapshot.orgId) return snapshot.orgId;
+
+  const { organizations = [] } = await request('/orgs');
+  const orgId = organizations[0]?.id;
+  if (!orgId) throw new Error('Your account is not connected to an organization yet.');
+
+  snapshot = { ...snapshot, orgId, orgs: organizations };
+  return orgId;
+}
+
 const cityOf = (address = '') => (address.split(',')[1] || address.split(',')[0] || 'India').trim();
 const ts = (seconds) => seconds ? new Date(seconds * 1000).toISOString() : null;
 const rupees = (paise) => Number(paise || 0) / 100;
@@ -240,21 +251,30 @@ const endpoints = {
 };
 
 export async function createRecord(collection, payload) {
+  let operation;
+  if (collection === 'requests') {
+    const categoryMap = { HVAC: 'Maintenance', Cleaning: 'Cleanliness/facilities', 'Pest control': 'Other', Safety: 'Personal safety' };
+    operation = request('/tickets', { method: 'POST', body: JSON.stringify({ property_id: payload.propertyId, title: payload.title, description: payload.description, category: categoryMap[payload.category] || payload.category, priority: payload.priority }) });
+  } else if (collection === 'properties') {
+    operation = request('/properties', { method: 'POST', body: JSON.stringify({ title: payload.name, address: payload.address, monthly_rent: payload.rent || 25000, unit_count: payload.units || 1, image_url: payload.image || '', property_type: payload.propertyType || 'Apartment' }) });
+  } else if (collection === 'units') {
+    operation = request(`/properties/${payload.propertyId}/units`, { method: 'POST', body: JSON.stringify({ unit_label: payload.number, monthly_rent: payload.rent || 25000 }) });
+  } else if (['tenants', 'technicians', 'documents', 'preventive'].includes(collection)) {
+    const orgId = await organizationIdForWrite();
+    if (collection === 'tenants') operation = request(`/orgs/${orgId}/leads`, { method: 'POST', body: JSON.stringify({ name: payload.name, email: payload.email, phone: payload.phone || '', source: 'Manual' }) });
+    if (collection === 'technicians') operation = request(`/orgs/${orgId}/vendors`, { method: 'POST', body: JSON.stringify({ name: payload.name, service_type: payload.trade }) });
+    if (collection === 'documents') operation = request(`/orgs/${orgId}/documents`, { method: 'POST', body: JSON.stringify({ name: payload.name, url: payload.url, property_id: payload.propertyId || 0, type: payload.type || 'PDF', size_label: payload.size || '—' }) });
+    if (collection === 'preventive') operation = request(`/orgs/${orgId}/preventive`, { method: 'POST', body: JSON.stringify({ title: payload.title || payload.name, property_id: payload.propertyId || 0, frequency: payload.frequency || 'Monthly', next_date: Math.floor(new Date(payload.nextDate).getTime() / 1000) }) });
+  } else if (collection === 'feedback') operation = request(`/tickets/${payload.ticketId}/feedback`, { method: 'POST', body: JSON.stringify({ rating: payload.rating, comment: payload.comment || '' }) });
+  else if (collection === 'meetings') operation = request(`/properties/${payload.propertyId}/enquiries`, { method: 'POST', body: JSON.stringify({ message: payload.notes || '', visit_date: payload.startsAt || '' }) });
+  else return payload;
+
+  const result = await operation;
   invalidate();
-  if (collection === 'requests') return request('/tickets', { method: 'POST', body: JSON.stringify({ property_id: payload.propertyId, title: payload.title, description: payload.description, category: payload.category, priority: payload.priority }) });
-  if (collection === 'properties') return request('/properties', { method: 'POST', body: JSON.stringify({ title: payload.name, address: payload.address, monthly_rent: payload.rent || 0, unit_count: payload.units || 1, image_url: payload.image || '', property_type: payload.propertyType || 'Apartment' }) });
-  if (collection === 'units') return request(`/properties/${payload.propertyId}/units`, { method: 'POST', body: JSON.stringify({ unit_label: payload.number, monthly_rent: payload.rent || 0 }) });
-  if (collection === 'technicians') return request(`/orgs/${snapshot.orgId}/vendors`, { method: 'POST', body: JSON.stringify({ name: payload.name, service_type: payload.trade }) });
-  if (collection === 'tenants') return request(`/orgs/${snapshot.orgId}/leads`, { method: 'POST', body: JSON.stringify({ name: payload.name, email: payload.email, phone: payload.phone || '', source: 'Manual' }) });
-  if (collection === 'documents') return request(`/orgs/${snapshot.orgId}/documents`, { method: 'POST', body: JSON.stringify({ name: payload.name, url: payload.url, property_id: payload.propertyId || 0, type: payload.type || 'PDF', size_label: payload.size || '—' }) });
-  if (collection === 'preventive') return request(`/orgs/${snapshot.orgId}/preventive`, { method: 'POST', body: JSON.stringify({ title: payload.title || payload.name, property_id: payload.propertyId || 0, frequency: payload.frequency || 'Monthly', next_date: Math.floor(new Date(payload.nextDate).getTime() / 1000) }) });
-  if (collection === 'feedback') return request(`/tickets/${payload.ticketId}/feedback`, { method: 'POST', body: JSON.stringify({ rating: payload.rating, comment: payload.comment || '' }) });
-  if (collection === 'meetings') return request(`/properties/${payload.propertyId}/enquiries`, { method: 'POST', body: JSON.stringify({ message: payload.notes || '', visit_date: payload.startsAt || '' }) });
-  return payload;
+  return result;
 }
 
 export async function updateRecord(collection, id, patch) {
-  invalidate();
   if (collection === 'requests') {
     const statusPatch = patch.status ? request(`/tickets/${id}`, { method: 'PATCH', body: JSON.stringify({ status: patch.status, manager_note: patch.manager_note || '' }) }) : null;
     const ops = {};
@@ -264,14 +284,22 @@ export async function updateRecord(collection, id, patch) {
     if ('emergency' in patch) ops.emergency = Boolean(patch.emergency);
     const opsPatch = Object.keys(ops).length ? request(`/tickets/${id}/operations`, { method: 'PATCH', body: JSON.stringify(ops) }) : null;
     await Promise.all([statusPatch, opsPatch].filter(Boolean));
+    invalidate();
     return patch;
   }
-  if (collection === 'notifications') return request(`/notifications/${id}/read`, { method: 'PATCH', body: '{}' });
+  if (collection === 'notifications') {
+    const result = await request(`/notifications/${id}/read`, { method: 'PATCH', body: '{}' });
+    invalidate();
+    return result;
+  }
   return patch;
 }
 
 export async function deleteRecord(collection, id) {
-  invalidate();
-  if (collection === 'notifications') return request('/notifications/read-all', { method: 'POST', body: '{}' });
+  if (collection === 'notifications') {
+    const result = await request('/notifications/read-all', { method: 'POST', body: '{}' });
+    invalidate();
+    return result;
+  }
   return true;
 }
