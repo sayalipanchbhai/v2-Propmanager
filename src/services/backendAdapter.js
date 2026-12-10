@@ -40,7 +40,7 @@ export const auth = {
 };
 
 // Always remove the session item without catching errors to ensure cache invalidation works reliably.
-// In Neon Serverless (PgBouncer), sessionStorage is reliable and errors are rare.
+// Persist the last API snapshot per browser session to avoid redundant refetches.
 export function invalidate() {
   cachePromise = null;
   snapshot = { user: null, orgId: null, orgs: [] };
