@@ -335,9 +335,10 @@ def get_pool():
             _pg_pool = ConnectionPool(
                 pg_dsn(DATABASE_URL),
                 min_size=1,
-                max_size=4,
+                max_size=8,
                 open=True,
-                timeout=5,
+                timeout=60,
+                max_waiting=30,
                 # Neon's pooler uses PgBouncer transaction mode, which does not
                 # support named prepared statements shared across connections.
                 kwargs={"row_factory": pg_row_factory, "prepare_threshold": None},
