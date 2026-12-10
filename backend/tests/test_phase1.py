@@ -181,3 +181,43 @@ def test_renter_can_view_their_rented_home_but_others_cannot(client):
     assert home.status_code == 200
     assert home.get_json()["property"]["status"] == "Rented"
     assert stranger.get(f"/api/properties/{property_id}").status_code == 404
+
+
+def test_demo_domain_cannot_be_registered_or_signed_into_without_a_password(client):
+    response = post_json(client, "/api/auth/register", {"name": "Real Person", "email": "someone@propmanager.demo",
+                                                        "password": "a very long real password", "role": "owner"})
+    assert response.status_code == 400
+    with auth_app.connect() as db:  # even if such a row existed, an empty password must not open it
+        db.execute("INSERT INTO users(email,name,role,password_hash,created_at) VALUES(?,?,?,?,?)",
+                   ("someone@propmanager.demo", "Real Person", "owner", auth_app.hasher.hash("a very long real password"), 1))
+    assert login(auth_app.app.test_client(), "someone@propmanager.demo", "").status_code == 401
+
+
+def test_non_object_json_bodies_and_huge_ids_are_rejected_not_crashed(client):
+    register(client, "owner@example.test", "owner")
+    csrf = client.get("/api/auth/csrf").get_json()["csrfToken"]
+    for raw in (b"[1,2]", b'"text"', b"123"):
+        response = client.post("/api/properties", data=raw, content_type="application/json", headers={"X-CSRF-Token": csrf})
+        assert response.status_code == 400
+    assert client.post(f"/api/shortlists/{2**63}", headers={"X-CSRF-Token": csrf}).status_code in (400, 403, 404)
+
+
+def test_signed_out_session_stops_working_immediately(client):
+    import hashlib
+    register(client, "renter@example.test")
+    assert client.get("/api/auth/me").status_code == 200
+    token = client.get_cookie("pm_session").value
+    with auth_app.connect() as db:  # sign-out handled by a different Gunicorn worker
+        db.execute("DELETE FROM auth_sessions WHERE token_hash=?", (hashlib.sha256(token.encode()).hexdigest(),))
+    assert client.get("/api/auth/me").status_code == 401
+
+
+def test_broker_cannot_link_property_to_missing_organization(client):
+    owner = client
+    register(owner, "owner@example.test", "owner")
+    property_id = post_json(owner, "/api/properties", {"title": "Lavender Apartments", "address": "Baner, Pune",
+                            "monthly_rent": 32000, "property_type": "Apartment", "unit_count": 1}).get_json()["property"]["id"]
+    broker = auth_app.app.test_client()
+    create_broker()
+    login(broker, "broker@example.test")
+    assert post_json(broker, f"/api/orgs/999/properties/{property_id}", {}).status_code == 403

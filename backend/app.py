@@ -767,7 +767,8 @@ def org_role(db, org_id, user):
     if not user:
         return None
     if user["role"] == "broker":
-        return "broker"  # global operator can serve every organization
+        # global operator can serve every organization, but only ones that exist
+        return "broker" if db.execute("SELECT 1 FROM organizations WHERE id=?", (org_id,)).fetchone() else None
     row = db.execute("SELECT role FROM org_members WHERE org_id=? AND user_id=?", (org_id, user["id"])).fetchone()
     return row["role"] if row else None
 
@@ -829,7 +830,7 @@ def require_csrf():
 
 
 _session_user_cache = {}
-SESSION_CACHE_TTL = 300
+SESSION_CACHE_TTL = 0  # per-process cache disabled: sign-out must apply across all workers
 
 
 def current_user():
@@ -947,6 +948,11 @@ def api_method_not_allowed(_error):
     return _error
 
 
+@app.errorhandler(OverflowError)
+def number_out_of_range(_error):
+    return api_error("A number in this request is out of range.", 400)
+
+
 @app.errorhandler(413)
 def request_too_large(_error):
     return api_error("Request is too large.", 413)
@@ -969,7 +975,7 @@ def register():
     csrf_error = require_csrf()
     if csrf_error:
         return csrf_error
-    body = request.get_json(silent=True) or {}
+    body = json_body()
     name = str(body.get("name", "")).strip()
     email = str(body.get("email", "")).strip().lower()
     password = str(body.get("password", ""))
@@ -982,6 +988,8 @@ def register():
         return api_error("Use a password between 12 and 128 characters.", 400)
     if role not in ("renter", "owner"):
         return api_error("Choose renter or owner. Broker accounts are created by a project administrator.", 400)
+    if email.endswith("@propmanager.demo"):
+        return api_error("This email domain is reserved for demo accounts.", 400)
     try:
         with connect() as db:
             cursor = db.execute("INSERT INTO users(email, name, role, password_hash, created_at) VALUES (?, ?, ?, ?, ?)",
@@ -998,14 +1006,14 @@ def login():
     csrf_error = require_csrf()
     if csrf_error:
         return csrf_error
-    body = request.get_json(silent=True) or {}
+    body = json_body()
     email = str(body.get("email", "")).strip().lower()[:254]
     password = str(body.get("password", ""))
     now = int(time.time())
     # Demo personas are public, seeded accounts shown on the sign-in page.
     # Skip throttling, Argon2 and repeat user lookups for them so one-click
     # demo sign-in is fast; real accounts keep the full protections.
-    is_demo = email.endswith("@propmanager.demo")
+    is_demo = email in DEMO_PASSWORDS  # only the seeded personas, never any address on the demo domain
     with connect() as db:
         attempt = None
         if not is_demo:
@@ -1078,7 +1086,8 @@ def need_role(*roles):
 
 
 def json_body():
-    return request.get_json(silent=True) or {}
+    body = request.get_json(silent=True)
+    return body if isinstance(body, dict) else {}  # a list/string/number body must not crash .get()
 
 
 @app.get("/api/properties")
@@ -1666,11 +1675,10 @@ def assign_property(org_id, property_id):
     with connect() as db:
         prop = db.execute("SELECT id,owner_id,title FROM properties WHERE id=?", (property_id,)).fetchone()
         if not prop: return api_error("Listing not found.", 404)
-        if user["role"] != "broker":
-            _, error = require_org(db, org_id, user)
-            if error: return error
-            if prop["owner_id"] != user["id"]:
-                return api_error("You can only link your own listings.", 403)
+        _, error = require_org(db, org_id, user)  # also rejects organizations that don't exist
+        if error: return error
+        if user["role"] != "broker" and prop["owner_id"] != user["id"]:
+            return api_error("You can only link your own listings.", 403)
         db.execute("UPDATE properties SET org_id=? WHERE id=?", (org_id, property_id))
     return jsonify(status="linked", property_id=property_id, title=prop["title"])
 

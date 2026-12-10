@@ -96,24 +96,6 @@ def test_get_pool_is_none_without_postgres(monkeypatch):
     assert auth_app.get_pool() is None
 
 
-def test_session_user_cache_skips_repeat_lookup(monkeypatch):
-    calls = []
-    class Raw:
-        def fetchone(self): return {"id": 7, "email": "a@b.test", "name": "A", "role": "owner", "created_at": 1, "session_expires": 9999999999}
-    class Db:
-        def __enter__(self): return self
-        def __exit__(self, *a): pass
-        def execute(self, sql, params=()):
-            calls.append(sql)
-            return Raw()
-    monkeypatch.setattr(auth_app, "connect", lambda: Db())
-    monkeypatch.setattr(auth_app, "request", type("R", (), {"cookies": {"pm_session": "token"}})())
-    auth_app._session_user_cache.clear()
-    first = auth_app.current_user()
-    second = auth_app.current_user()
-    assert first["id"] == second["id"] == 7
-    assert len(calls) == 1
-
 
 def test_ai_config_provider_shortcuts():
     key, url, model = auth_app.resolve_ai_config({"GEMINI_API_KEY": "gemini-key"})
