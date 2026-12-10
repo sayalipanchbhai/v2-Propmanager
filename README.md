@@ -18,8 +18,8 @@ v2-Propmanager-main/
 │   └── styles.css    v2 visual system
 ├── index.html
 ├── vite.config.js    /api proxy to Flask (local only)
-├── vercel.json       Vercel build, /api and /p rewrites, security headers
-├── api/              Vercel Python function entrypoint + requirements
+├── compose.vultr.yaml Vultr deployment: Caddy, Nginx, Flask and PostgreSQL
+├── deploy/vultr/      Dockerfiles, proxy config, backup script and env template
 └── .env.example
 ```
 
@@ -28,9 +28,9 @@ v2-Propmanager-main/
 - **Frontend:** vanilla JavaScript ES modules, Vite 6, custom CSS design system, Leaflet + OpenStreetMap maps. No heavy framework in the final build.
 - **Adapter:** `src/services/backendAdapter.js` maps API responses to the UI view models and maps UI actions back to endpoints.
 - **Backend:** Flask 3 + Python 3.12 behind Gunicorn; raw SQL with a SQLite/Postgres compatibility layer.
-- **Data:** SQLite locally and for tests; Postgres via `DATABASE_URL` and psycopg 3 for hosted Neon deployments.
+- **Data:** SQLite locally and for tests; PostgreSQL via `DATABASE_URL` and psycopg 3 on Vultr.
 - **Security:** Argon2id, server-side opaque sessions, SHA-256 token hashes, HttpOnly/SameSite/Secure cookies, CSRF, RBAC, login throttling, security headers.
-- **Infrastructure:** Vercel-only (static Vite site + Flask serverless function), Neon Postgres, `vercel.json` and `api/index.py`.
+- **Infrastructure:** Vultr Docker Compose with Caddy HTTPS, Nginx static frontend/API proxy, Flask/Gunicorn and PostgreSQL.
 - **Verification:** 40 pytest tests, Vite production build, live smoke checks for broker, owner and renter.
 
 ## Run locally
@@ -46,7 +46,7 @@ pip install -r backend/requirements-dev.txt
 npm install
 ```
 
-Copy `.env.example` to `.env`. For local HTTP, set `COOKIE_SECURE=false`. For hosted Postgres (Neon), set `DATABASE_URL` instead; SQLite remains the local default.
+Copy `.env.example` to `.env`. For local HTTP, set `COOKIE_SECURE=false`. The hosted Vultr environment is configured separately in `deploy/vultr/.env`; SQLite remains the local default.
 
 Terminal 1 — API:
 
@@ -97,19 +97,11 @@ Authentication uses real server sessions: `/api/auth/me`, `login`, `register`, `
 
 ## Public pages
 
-`/p/:id` renders a shareable public property page. `vercel.json` rewrites that path to the SPA.
+`/p/:id` renders a shareable public property page. The Vultr Nginx config falls back to the SPA for this route.
 
 ## Production deployment
 
-The app is deployed entirely on Vercel at `https://v2-propmanager-dwp7.vercel.app`:
-
-- `/` — Vite static build.
-- `/api/*` — Flask function (`api/index.py`), same-origin with the frontend.
-- `/p/:id` — public property page (rewritten to the SPA).
-- `DATABASE_URL` points to Neon Postgres; `COOKIE_SECURE=true` in production.
-
-`docs/DEPLOYMENT.md` covers project settings, environment variables, seeding,
-backups and verification. Redeploy with `vercel deploy --prod --yes`.
+The current production target is the Vultr instance. Compose runs Caddy for HTTPS, Nginx for the built frontend and `/api` proxy, Flask/Gunicorn for the API and PostgreSQL for data. `docs/DEPLOYMENT.md` covers DNS, firewall, configuration, Neon migration, backups and updates. No Vercel or Neon service is required after migration.
 
 ## Tests and build
 

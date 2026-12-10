@@ -2,8 +2,10 @@ node_modules/
 work/
 .DS_Store
 .env
+deploy/vultr/.env
 .env.*
 !.env.example
+!deploy/vultr/.env.example
 .venv/
 __pycache__/
 *.py[cod]

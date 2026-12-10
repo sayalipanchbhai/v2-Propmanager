@@ -44,7 +44,7 @@ python -m flask --app backend.app backup \
 
 Operational requirements:
 
-- Schedule the command locally (cron or a scheduled task). Hosted Postgres uses Neon point-in-time recovery or `pg_dump`; SQLite `backup` is disabled there.
+- The command above applies to local SQLite. For Vultr PostgreSQL, use `deploy/vultr/backup-db.sh` and copy dumps off-instance; SQLite `backup` is disabled in Postgres mode.
 - Copy the resulting files to **off-host** storage; retention on the API host alone is not a backup strategy.
 - Keep at least 7 daily and 4 weekly copies. Encrypt them at rest and restrict access: they contain Argon2id hashes, personal data and the audit log.
 - Test a restore quarterly on a separate machine using `flask --app backend.app restore <file>`. Stop the API before restoring.
@@ -52,17 +52,17 @@ Operational requirements:
 
 ## 6. Postgres migration
 
-SQLite is correct for the OJT demo and is still the local default. The application now also supports Postgres through `DATABASE_URL` (Neon or any Postgres host): `psycopg` is used with a sqlite3-shaped wrapper, `?` parameters are translated to `%s`, DDL is translated to identity columns, monthly analytics use `to_char(to_timestamp(...))`, and idempotent inserts use `ON CONFLICT DO NOTHING`. `sslmode=require` is added when absent.
+SQLite is the local/test default. Hosted Postgres uses `DATABASE_URL` through psycopg and the database adapter: `?` parameters are translated to `%s`, DDL is translated to identity columns, monthly analytics use `to_char(to_timestamp(...))`, and idempotent inserts use `ON CONFLICT DO NOTHING`. External Postgres URLs get `sslmode=require` when absent. The Vultr Compose stack explicitly uses `sslmode=disable` over its private container network; database port 5432 is not published.
 
 What remains for a production cutover:
 
 1. Add Alembic/Flask-Migrate so schema changes are versioned instead of recreated from `CREATE TABLE IF NOT EXISTS`.
 2. Run a one-time export/import staging period; verify row counts, foreign keys, commission uniqueness, timelines and audit history.
-3. Switch the API host to `DATABASE_URL` behind a deployment flag, run read traffic first, then writes.
-4. Replace SQLite backup retention with Neon PITR / `pg_dump` schedules.
-5. Load-test the pooled connection settings; Neon autosuspends on the free tier, so expect cold starts.
+3. For Vultr, restore any source dump before serving requests; compare row counts and validate core flows before retiring the old database.
+4. Schedule `pg_dump` backups copied off-instance and test restores on a separate database.
+5. Monitor the instance's disk, memory, Postgres health, backup completion and API errors; self-hosted Postgres has no managed point-in-time recovery.
 
-Local development and the automated tests still use SQLite. Postgres mode is implemented but has not been exercised against a live Neon database from this workspace.
+Local development and the automated tests use SQLite. The Vultr Compose configuration provides the hosted PostgreSQL service; exercise it and complete the data migration before production use.
 
 ## 7. Monitoring
 

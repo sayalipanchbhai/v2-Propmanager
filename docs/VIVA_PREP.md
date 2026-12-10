@@ -13,8 +13,8 @@
 
 - **What it is:** Rental + property-care platform for renters, owners and brokers.
 - **Core idea:** A repair is a shared conversation, not a ticket number.
-- **Stack:** Vite + vanilla JS frontend, Flask API, Neon Postgres, Vercel.
-- **Deployment:** Static site + Flask function on one Vercel domain → same-origin cookies, no CORS needed.
+- **Stack:** Vite + vanilla JS frontend, Flask API, PostgreSQL, Vultr Docker Compose.
+- **Deployment:** Caddy HTTPS → Nginx static site and `/api` proxy → Flask/Gunicorn → private PostgreSQL container; one public origin keeps session cookies same-origin.
 - **Security:** Argon2id passwords, opaque server sessions with SHA-256 token hashes, HttpOnly/Secure/SameSite cookies, CSRF double-submit, role checks in the API.
 - **Tests:** **47 pytest tests**, plus `npm run build` and live endpoint checks.
 - **Demo data:** **5 personas**, **4 linked properties / 18 units** in the org, **10%** commission obligations, no money collected.
@@ -27,16 +27,16 @@
 
 CORS (**Cross-Origin Resource Sharing**) is a browser security mechanism. By default, JavaScript loaded from one origin (scheme + host + port) cannot read a response from another origin. The server opts in with headers such as `Access-Control-Allow-Origin`; requests with credentials or custom headers trigger a preflight `OPTIONS` request.
 
-**In this project:** the frontend and `/api/*` are on the same Vercel domain, so the browser sees one origin. Cookies flow with `credentials: 'same-origin'` and CSRF works without any CORS configuration.
+**In this project:** the frontend and `/api/*` use one public hostname. Nginx proxies API requests internally, so the browser sees one origin. Cookies flow with `credentials: 'same-origin'` and CSRF works without CORS configuration.
 
-**One-line answer:** *"CORS is a browser-side protection, not a server-side one. I avoided it by keeping the API and frontend same-origin through Vercel rewrites."*
+**One-line answer:** *"CORS is a browser-side protection, not a server-side one. I avoid cross-origin requests by serving the frontend and proxying the API under one HTTPS hostname."*
 
 ---
 
 ## Opening and project understanding
 
 **1. Tell me about your project in one minute.**  
-PropManager is a rental and property-care platform connecting renters, owners and brokers in one role-aware workspace. I built a Vite frontend, a Flask API and a hosted Postgres database on Vercel. The idea is that a repair is a shared conversation, not a ticket number — everyone sees the same record and the same next step.
+PropManager is a rental and property-care platform connecting renters, owners and brokers in one role-aware workspace. It uses a Vite frontend, Flask API and PostgreSQL, packaged for a Vultr deployment. The idea is that a repair is a shared conversation, not a ticket number — everyone sees the same record and the same next step.
 
 **2. What problem does it solve?**  
 Property maintenance is usually split across calls, messages and spreadsheets. Renters report issues, brokers coordinate them and owners want visibility, but nobody shares one source of truth. PropManager gives each role a tailored view of the same workflow.
@@ -59,16 +59,16 @@ On-Job Training — a four-week industry-style training where I built and deploy
 ## Architecture and tech choices
 
 **7. Draw the architecture.**  
-Browser → Vercel static Vite site → `/api/:path*` rewrite → Flask function (`api/index.py`) → Neon Postgres. All on one domain.
+Browser → Caddy HTTPS → Nginx static Vite site and same-origin `/api` proxy → Flask/Gunicorn → PostgreSQL on the private container network.
 
-**8. Why Vercel for both frontend and backend?**  
-One domain means same-origin cookies, so sessions and CSRF work without CORS. It also removes server management and scales the API as a function.
+**8. Why use one Vultr host for frontend, API and database?**
+The project is a small OJT deployment, and a single host keeps the app and database close while avoiding a separate Vercel/Neon setup. Caddy and Nginx keep the browser-facing site and API on one HTTPS origin. The tradeoff is that we must manage server updates, Postgres backups and monitoring ourselves.
 
-**9. Why Postgres instead of SQLite in production?**  
-Vercel's filesystem is read-only and ephemeral — a SQLite file cannot persist there. SQLite stays as the local default because it needs no setup.
+**9. Why Postgres instead of SQLite for the hosted app?**
+Postgres supports concurrent requests and structured relationships across users, properties, applications and issues. SQLite remains convenient for local development and tests; the Vultr deployment runs Postgres in a persistent container volume.
 
 **10. Why Flask?**  
-It is lightweight, lets me write explicit SQL and middleware, and is easy to adapt to serverless with a single `app` export.
+It is lightweight, lets me write explicit SQL and middleware, and serves the API through Gunicorn in the deployment container.
 
 **11. Why vanilla JS and Vite instead of React?**  
 The v2 requirement was a fast, custom visual redesign. Vanilla ES modules plus an adapter layer kept the bundle small and made the mapping from API JSON to UI view models explicit.
@@ -80,7 +80,7 @@ The v2 requirement was a fast, custom visual redesign. Vanilla ES modules plus a
 The map view on Browse Homes — OpenStreetMap tiles with price pins. It is lightweight compared with heavier map SDKs.
 
 **14. What is a serverless function?**  
-Code that runs on demand in a managed runtime, scaled by the platform, with no server you maintain. Here Vercel builds `api/index.py` into a Python function reached at `/api/index`.
+Code that runs on demand in a managed runtime, scaled by the platform, with no server you maintain. PropManager's current Vultr target is not serverless: Gunicorn keeps Flask workers running in a container and Caddy/Nginx route requests to them.
 
 **15. What is a cold start?**  
 The first request after an idle period has to load the runtime and app and open database connections. I reduced it by batching schema DDL, pooling connections and caching session lookups.
@@ -160,26 +160,26 @@ A token-protected `/api/admin/seed-demo` endpoint guarded by `SEED_TOKEN`; local
 **36. What are health and ready endpoints?**  
 `/api/health` says the app is up; `/api/health/ready` runs a database query so deployment checks confirm connectivity.
 
-**37. What was your biggest performance win?**  
-The Vercel function was in Virginia while Neon was in Singapore — about 230 ms per query. Pinning `regions: ["sin1"]` made API responses roughly ten times faster.
+**37. What is the performance benefit of the Vultr setup?**
+The API and Postgres run on the same Vultr instance, avoiding the cross-provider and cross-region database round trips in the earlier Vercel/Neon setup. We should benchmark the live deployment before claiming a measured speed improvement.
 
 **38. Other optimizations?**  
 `psycopg_pool` connection pooling, batched schema DDL, a session-to-user cache, skipping idempotent commission regeneration, parallel frontend requests and a 60-second per-persona snapshot cache.
 
 **39. What is connection pooling?**  
-Reusing a small set of open database connections instead of opening a new TLS connection per request — critical for serverless and for PgBouncer-style poolers.
+Reusing a small set of open database connections instead of opening a new connection for every request. It limits connection overhead and works well with Postgres poolers.
 
 **40. Why `prepare_threshold=None`?**  
-Neon's pooler uses transaction-mode PgBouncer, where named prepared statements cannot be safely shared across connections. Disabling preparation avoids that class of bug.
+It keeps the adapter compatible with transaction-mode poolers such as Neon/PgBouncer, which may reuse a connection across transactions. The Vultr Compose database is a direct private Postgres connection, so that compatibility setting is not required for its current topology.
 
 **41. How do you test the app?**  
-47 pytest tests cover routes, auth, security headers, SQL translation, commission generation and the Postgres wrapper; plus `npm run build` and live `vercel curl` checks for all three personas.
+The repository has pytest coverage for API routes, authentication, security headers, SQL translation, commission generation and database behavior, plus a Vite production build. After deployment, verify health endpoints and sign in with renter, owner and broker accounts.
 
 **42. How do you verify a production deploy?**  
-Check `/`, `/p/:id`, `/api/health`, `/api/health/ready`, anonymous `/api/auth/me`, then log in as each persona and load its dashboard.
+Check `/`, `/p/:id`, `/api/health`, `/api/health/ready`, anonymous `/api/auth/me`, then sign in as each persona and load its dashboard. Check container logs if the API health check fails.
 
 **43. How do you manage code?**  
-Git with `main` and `master` pushed to GitHub; each fix has a focused commit message. Vercel deploys from the pushed code.
+Git tracks the project. On the Vultr host, pull the approved update and rebuild/restart the Compose services. Keep a database backup before deployment updates.
 
 ---
 
@@ -207,27 +207,27 @@ Organization isolation, payments, technician assignment, portfolio insights, ema
 
 ## Supabase and alternatives
 
-**50. Why did you not use Supabase?**  
-Supabase would have worked — it is Postgres too. We chose Neon for the direct pooled connection string and the region match with our Vercel function, and kept authentication in Flask so the security design was ours to build and defend.
+**50. Why self-host Postgres instead of Supabase or Neon?**
+Managed services would reduce database maintenance, but the current deployment goal is to keep the OJT app and database on one Vultr instance. The tradeoff is clear: we control the stack, but we are responsible for updates, backups and recovery. Authentication remains in Flask so the session, CSRF and role checks stay visible in our code.
 
 **51. Could you switch to Supabase?**  
-Yes. Since the data layer is standard psycopg SQL, changing `DATABASE_URL` to a Supabase pooled connection string would be most of the migration, followed by re-running schema init and re-seeding the demo data.
+Yes. The app uses PostgreSQL and psycopg, so the database adapter is compatible. We would configure a secure Supabase `DATABASE_URL`, migrate and verify the records, and keep Flask authentication rather than replacing it with Supabase Auth.
 
 **52. Why build your own auth instead of Supabase Auth?**  
 Control and learning. Opaque server sessions, SHA-256 token hashing, Argon2id, CSRF and per-route role checks are all visible in our code; an auth SDK would hide much of that.
 
-**53. Why Neon over Firebase or MongoDB?**  
-We wanted relational tables, foreign keys and SQL transactions for applications, units, issues and commissions. Postgres fits that model naturally; a document store would have pushed consistency logic into the app.
+**53. Why PostgreSQL over Firebase or MongoDB?**
+We wanted relational tables, foreign keys and SQL transactions for applications, units, issues and commissions. Postgres fits that model naturally; a document store would have pushed more consistency logic into the app.
 
 ---
 
 ## Reflection
 
 **54. Biggest challenge?**  
-Making a SQLite-oriented codebase work on serverless Postgres — placeholder translation, row indexing, DDL batching, reserved words and connection reuse.
+Making the SQLite-first development code work with hosted Postgres — placeholder translation, row indexing, DDL compatibility and connection reuse.
 
 **55. What did you learn?**  
-Full-stack integration, real authentication and CSRF, deploying a Flask app as a serverless function, and debugging performance with measurements instead of guesses.
+Full-stack integration, real authentication and CSRF, deploying the Flask app in containers, and measuring performance instead of guessing.
 
 **56. What would you do differently?**  
 I would start with the production database from day one, so SQL differences surface early, and I would keep a written known-issues log during development.

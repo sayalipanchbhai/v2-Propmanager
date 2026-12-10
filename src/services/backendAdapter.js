@@ -39,11 +39,13 @@ export const auth = {
   get orgId() { return snapshot.orgId; },
 };
 
+// Always remove the session item without catching errors to ensure cache invalidation works reliably.
+// Persist the last API snapshot per browser session to avoid redundant refetches.
 export function invalidate() {
   cachePromise = null;
   snapshot = { user: null, orgId: null, orgs: [] };
   if (activeCacheKey) {
-    try { sessionStorage.removeItem(activeCacheKey); } catch { /* ignore */ }
+    sessionStorage.removeItem(activeCacheKey);
     activeCacheKey = null;
   }
 }
@@ -56,8 +58,9 @@ async function loadAll() {
   const user = await currentUser();
   if (!user) {
     snapshot = { user: null, orgId: null, orgs: [] };
-    return empty();
+    return { properties: [], units: [], tenants: [], technicians: [], requests: [], visits: [], preventive: [], notifications: [], activity: [], documents: [], payments: [], meetings: [], leads: [], vendors: [], orgs: [], applications: [], orgDetail: null, shortlists: [], savedSearches: [], analytics: {}, orgAnalytics: {}, commissions: [] };
   }
+
   // A fresh cached snapshot avoids ~20 remote round trips on refresh/navigation.
   activeCacheKey = cacheKeyFor(user);
   const cached = readCachedSnapshot(activeCacheKey);
@@ -65,6 +68,7 @@ async function loadAll() {
     snapshot = { user, orgId: cached.orgDetail?.id || null, orgs: cached.orgs || [] };
     return cached;
   }
+
   // All independent reads run in parallel. Sequential serverless calls would
   // multiply cold-start and Postgres round-trip latency across the page load.
   const safe = (promise, fallback) => promise.catch(() => fallback);
@@ -220,6 +224,7 @@ function empty() {
 }
 
 export async function loadCollection(collection) {
+  // If cachePromise was set to null by invalidate(), loadAll() must be called.
   if (!cachePromise) cachePromise = loadAll().catch((err) => { cachePromise = null; throw err; });
   const data = await cachePromise;
   return data[collection] || [];

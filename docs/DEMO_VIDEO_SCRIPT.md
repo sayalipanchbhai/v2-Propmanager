@@ -61,5 +61,5 @@ say open urgent issues, and it takes me there.
 1:55
 
 Checks live in the API. Argon2id passwords, server sessions, CSRF.
-PropManager runs on Vercel with pooled Postgres.
+PropManager is configured for a Vultr deployment with a Flask API and PostgreSQL behind HTTPS.
 A repair becomes a plan, not a worry.

@@ -1,175 +1,113 @@
-# Hosting, deployment and backup
+# Vultr deployment
 
-PropManager is hosted entirely on Vercel: the Vite frontend is served as a static
-site and the Flask API runs as a Python serverless function, both on the same
-domain. PostgreSQL (Neon) is the only hosted database. SQLite remains the
-local/test default because Vercel's filesystem is read-only.
+PropManager runs as a single Docker Compose stack on the Vultr Ubuntu instance:
 
-## Architecture
+- **Caddy** terminates public HTTPS and renews certificates.
+- **Nginx** serves the built Vite app and proxies `/api/*` to Flask on the private container network. Browser requests remain same-origin, so session and CSRF cookies work without CORS.
+- **Flask/Gunicorn** serves the API.
+- **PostgreSQL** stores application data on the instance or attached block volume.
 
-```text
-browser  ──>  https://<project>.vercel.app
-                 ├── /                 static Vite build (dist/)
-                 ├── /p/:id            rewritten to index.html (public pages)
-                 └── /api/:path*       rewritten to /api/index
-                                          └── Flask app (api/index.py -> backend.app)
-                                                 └── Neon Postgres via DATABASE_URL
-```
+The stack is defined in `compose.vultr.yaml` and `deploy/vultr/`. Only Caddy publishes ports. Flask (8000) and PostgreSQL (5432) are not exposed to the internet. The Vultr instance UUID and a Vultr API key are not application settings and are not needed to run this stack.
 
-Because `/api/*` is same-origin, `HttpOnly` + `SameSite=Lax` session cookies
-and CSRF tokens work without CORS configuration. `COOKIE_SECURE=true` is set in
-production so cookies are only sent over HTTPS.
+## 1. Prepare the Vultr server
 
-## Repository files used by Vercel
+1. Add an SSH public key to Vultr, then connect with `ssh root@108.61.251.176`. Keep the generated root password private; do not paste it into chat or commit it.
+2. Point a DNS `A` record for a domain you control to `108.61.251.176`. Caddy's `SITE_ADDRESS` must be that hostname. A raw IP address gets a local CA certificate that browsers on other devices won't trust; a public hostname is needed for browser-trusted HTTPS and secure login cookies. [Caddy's certificate requirements](https://caddyserver.com/docs/automatic-https#hostname-requirements).
+3. In both the Vultr firewall and Ubuntu firewall, allow SSH (22) from your own IP and HTTP/HTTPS (80/443) publicly. Do not open 5432 or 8000. See [Vultr firewall documentation](https://docs.vultr.com/products/compute/instances/cloud-compute/networking/enable-firewall).
+4. Install Docker Engine and its Compose plugin using [Docker's Ubuntu guide](https://docs.docker.com/engine/install/ubuntu/). The instance notes conflict (`Ubuntu 26.10` and `Ubuntu 26.1`); confirm the actual release with `cat /etc/os-release` and use that codename in the Docker apt repository setup.
+5. If using the 1 TB block volume, attach and mount it before the first database start. Confirm the device identifier and that it has no needed data before formatting anything. The default `DATA_DIR` stores Postgres on the OS disk; set it to the mounted volume path if you want the database on block storage.
+6. Clone this repository onto the instance, for example at `/opt/v2-Propmanager-main`.
 
-| File | Purpose |
-| --- | --- |
-| `vercel.json` | Build settings, `/api/*` and `/p/*` rewrites, security headers |
-| `api/index.py` | Python function entrypoint; exports the Flask `app` |
-| `api/requirements.txt` | Python dependencies installed by Vercel's Python builder |
-| `.vercelignore` | Excludes local artifacts (venv, caches, SQLite, docs, node_modules) |
+## 2. Configure and start
 
-`api/index.py` prepends the repository root to `sys.path` and imports
-`backend.app:app`, so the Flask application stays in one place for both local
-and hosted runs.
-
-## Vercel project settings
-
-Import the repository with these settings (they can be set in the dashboard or
-via the CLI; `vercel.json` declares the same build values):
-
-- **Root directory:** repository root (leave unset)
-- **Framework:** Other / no framework (do **not** select Flask — that would set
-  the root directory to `backend/` and break the Vite build)
-- **Install command:** `npm ci`
-- **Build command:** `npm run build`
-- **Output directory:** `dist`
-- **Function region:** must match the Neon database region (see below).
-
-`vercel.json` sets `"regions": ["sin1"]` because the hosted Neon database is in
-`ap-southeast-1` (Singapore). Keeping the function and database in the same
-region cuts each query round trip from ~230 ms to a few milliseconds — the
-single biggest performance lever in this deployment. If you use a different
-Neon region, change this value to the matching Vercel region (for example
-`bom1` for Mumbai or `iad1` for US East).
-
-Vercel detects `api/index.py`, installs `api/requirements.txt`, and emits a
-Python function at `/api/index`. `vercel.json` rewrites all `/api/:path*`
-requests to that function, so Flask routes are reachable at their normal paths.
-
-## Environment variables
-
-Set these in the Vercel project (Production, and Preview/Development as needed).
-Secrets must not be committed or pasted into chat.
-
-| Variable | Purpose |
-| --- | --- |
-| `DATABASE_URL` | Neon **pooled** Postgres connection string. Required in production; the app adds `sslmode=require` and creates the schema on first boot. |
-| `COOKIE_SECURE` | `true` in production so session cookies are Secure. |
-| `SEED_TOKEN` | Optional secret guarding the one-time hosted seed endpoint. See below. |
-| `GEMINI_API_KEY` | Free-provider shortcut: sets the Gemini endpoint and model automatically. |
-| `GROQ_API_KEY` | Free-provider shortcut: sets the Groq endpoint and model automatically. |
-| `AI_API_URL` | Optional explicit OpenAI-compatible chat endpoint; overrides provider defaults. |
-| `AI_API_KEY` | Optional explicit key, server-side only. Takes precedence over provider keys. Empty means the rule-based fallback is used. |
-| `AI_MODEL` | Optional explicit model name. |
-| `AI_TIMEOUT` | Optional request timeout in seconds, default `12`. |
-
-See `docs/AI_SETUP.md` for step-by-step free-provider setup.
-
-Local-only frontend variables live in `.env`: `VITE_API_PROXY_TARGET`
-(default `http://127.0.0.1:5000`) and `VITE_DATA_MODE` (`api` or `demo`).
-
-## Deploying
+From the repository root on the server:
 
 ```sh
-# link once, then deploy
-vercel link
-vercel deploy --prod --yes
+cp deploy/vultr/.env.example deploy/vultr/.env
+openssl rand -hex 32
 ```
 
-With Deployment Protection enabled, use `vercel curl` (which adds the bypass
-header) instead of plain `curl` to verify:
+Edit `deploy/vultr/.env`:
+
+- Set `SITE_ADDRESS` to your DNS hostname, not the raw IP.
+- Replace `POSTGRES_PASSWORD` with the output from `openssl rand -hex 32`.
+- If the block volume is mounted, set `DATA_DIR` to its persistent mount point.
+- Leave AI keys empty to use the built-in deterministic fallback, or set one server-side provider key.
+
+Keep this file private; `.gitignore` excludes it. Then start the services:
 
 ```sh
-vercel curl /api/health
-vercel curl /api/health/ready
-vercel curl /api/auth/me          # 401 JSON when signed out
-vercel curl /                     # Vite HTML
-vercel curl /p/12                 # public property page HTML
+docker compose --env-file deploy/vultr/.env -f compose.vultr.yaml up -d --build
+docker compose --env-file deploy/vultr/.env -f compose.vultr.yaml ps
+docker compose --env-file deploy/vultr/.env -f compose.vultr.yaml logs -f api caddy
 ```
 
-Expected responses:
-
-- `/api/health` → `{"status":"ok"}`
-- `/api/health/ready` → `{"status":"ready"}` (confirms `DATABASE_URL` works)
-- `/api/auth/me` when signed out → `{"error":"Sign in to continue."}`
-
-To inspect runtime errors:
+With DNS pointing to Vultr and ports 80/443 open, Caddy obtains a browser-trusted HTTPS certificate. Verify:
 
 ```sh
-vercel logs
+curl https://YOUR_DOMAIN/api/health/ready
 ```
 
-## Seeding hosted demo data
-
-The local `seed-demo` CLI deliberately refuses to run when `COOKIE_SECURE=true`.
-For a hosted database, set `SEED_TOKEN` and call the guarded endpoint once:
+Expected: `{"status":"ready"}`. The app creates the schema on startup. Register owner/renter accounts through the site. Create the broker account from the server:
 
 ```sh
-vercel curl /api/admin/seed-demo -- --silent -X POST -H "X-Seed-Token: $SEED_TOKEN"
+docker compose --env-file deploy/vultr/.env -f compose.vultr.yaml exec api flask --app backend.app create-broker
 ```
 
-This resets and recreates the named demo personas. Do not leave seeding open
-without `SEED_TOKEN`; the route returns 403 when the token is missing or wrong.
-For a real production database, prefer not to seed demo records at all.
+Avoid `seed-demo` on a live database; it creates accounts with public demo credentials.
 
-## Performance notes
+## 3. Move existing Neon data (optional)
 
-Vercel functions pay a cold-start cost per request, and each Postgres query is
-a network round trip to Neon (~200 ms when regions differ). The app reduces
-both costs:
+Deploying the stack does not copy Neon records. If you want to retain them, migrate before starting the API or allowing users to sign in. Keep Neon unchanged until the Vultr copy has been verified.
 
-- `connect()` caches the Postgres connection per warm function instance and
-  reuses it instead of paying a new TLS handshake on every request.
-- `init_db()` batches all schema DDL into one statement — one round trip —
-  instead of ~43 separate statements on cold starts.
-- Commission cycles are generated once per period, not on every ledger read.
-- The frontend fires all independent reads in parallel and caches the loaded
-  snapshot in `sessionStorage` for 60 s, so refresh and navigation are instant.
-
-The largest remaining factor is network distance to Neon, which is why
-`regions` is pinned to the database's region. Also use Neon's pooled
-connection string and disable Neon scale-to-zero (or use a paid plan with a
-warm compute) for consistently fast first loads.
-
-## Backups and scheduled jobs
-
-- SQLite `backup`/`restore` CLI commands are disabled in Postgres mode. Use
-  Neon point-in-time recovery or scheduled `pg_dump` instead.
-- Commission generation is idempotent. Run `POST /api/commissions/generate`
-  from an authenticated broker/owner session, or schedule it with Vercel Cron
-  or an external scheduler that calls a token-protected endpoint.
-- Re-seeding is destructive (`--reset`); keep the `SEED_TOKEN` private.
-
-## Local development
-
-SQLite is used automatically when `DATABASE_URL` is unset, so no external
-services are needed locally.
+Start only the empty target database on Vultr:
 
 ```sh
-python3 -m venv .venv
-source .venv/bin/activate
-pip install -r backend/requirements-dev.txt
-npm install
-COOKIE_SECURE=false .venv/bin/python -m flask --app backend.app run
-npm run dev
-COOKIE_SECURE=false .venv/bin/python -m flask --app backend.app seed-demo
+docker compose --env-file deploy/vultr/.env -f compose.vultr.yaml up -d db
 ```
 
-Open the Vite URL (usually `http://localhost:5173`); `/api` is proxied to Flask
-at `127.0.0.1:5000`. Run the checks with:
+On a machine where `NEON_DATABASE_URL` is set, export the source database and securely copy the dump to the Vultr server:
 
 ```sh
-.venv/bin/python -m pytest -q
-npm run build
+pg_dump "$NEON_DATABASE_URL" --no-owner --no-acl --format=plain > propmanager-neon.sql
+scp propmanager-neon.sql root@108.61.251.176:/opt/propmanager-neon.sql
 ```
+
+On Vultr, from the repository root, import into the empty target before starting the full stack:
+
+```sh
+docker compose --env-file deploy/vultr/.env -f compose.vultr.yaml exec -T db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < /opt/propmanager-neon.sql
+docker compose --env-file deploy/vultr/.env -f compose.vultr.yaml up -d --build
+```
+
+Compare row counts and verify sign-in, listings, applications, requests and ticket updates. Do not paste the Neon URL into chat or commit it. Securely remove the temporary dump after validation.
+
+## 4. Backups and updates
+
+Run the included PostgreSQL backup script before updates:
+
+```sh
+bash deploy/vultr/backup-db.sh
+```
+
+It retains timestamped dumps for 30 days under `$DATA_DIR/backups`. Copy backups off-instance and encrypt them; a backup on the same server is not sufficient. Example daily root cron entry (adjust the repo path):
+
+```cron
+0 2 * * * cd /opt/v2-Propmanager-main && bash deploy/vultr/backup-db.sh >> /var/log/propmanager-backup.log 2>&1
+```
+
+Update the code and rebuild the containers:
+
+```sh
+git pull --ff-only
+docker compose --env-file deploy/vultr/.env -f compose.vultr.yaml up -d --build
+```
+
+Use `pg_dump`/`pg_restore` for hosted Postgres. The Flask `backup` and `restore` commands are SQLite-only.
+
+## Configuration notes
+
+- `DATABASE_URL` is generated by Compose for the private Postgres network with `sslmode=disable`. External Postgres URLs still default to `sslmode=require` in the application.
+- Public browser traffic uses Caddy HTTPS, and `COOKIE_SECURE=true` stays enabled. Do not use the app for real sign-ins over plain HTTP.
+- `/api/*` stays same-origin through Nginx, so the frontend needs no Vercel rewrite or separate API host.
+- Ticket photos are URL references in this MVP; uploaded binary files are not stored.
