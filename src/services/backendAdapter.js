@@ -82,7 +82,10 @@ async function loadAll() {
 
   // All independent reads run in parallel. Sequential serverless calls would
   // multiply cold-start and Postgres round-trip latency across the page load.
-  const safe = (promise, fallback) => promise.catch(() => fallback);
+  const safe = (promise, fallback) => promise.catch((error) => {
+    console.warn('Optional PropManager API request failed:', error);
+    return fallback;
+  });
   const [
     propertiesData, applicationsData, ticketsData, commissionsData, dashboardData,
     notificationsData, orgsData, enquiries, shortlists, savedSearches,
