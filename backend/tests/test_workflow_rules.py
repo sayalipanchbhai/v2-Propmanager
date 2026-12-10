@@ -96,3 +96,22 @@ def test_new_month_charges_every_active_rental_even_if_one_was_accepted_first(cl
     charged = {(c["application_id"], c["party"]) for c in broker.get("/api/commissions").get_json()["commissions"]
                if c["billing_period"] == period}
     assert len(charged) == 6  # 3 rentals x renter + owner
+
+
+def test_startup_relists_homes_wrongly_marked_rented(client):
+    owner = client
+    register(owner, "owner@example.test", "owner")
+    property_id = make_property(owner, 3)
+    with auth_app.connect() as db:  # state left behind by the old acceptance rule
+        db.execute("UPDATE properties SET status='Rented' WHERE id=?", (property_id,))
+    auth_app.init_db()
+    with auth_app.connect() as db:
+        assert db.execute("SELECT status FROM properties WHERE id=?", (property_id,)).fetchone()["status"] == "Available"
+
+
+def test_demo_seed_keeps_partly_rented_homes_listed(client):
+    auth_app.run_seed(reset=True, force=True, echo=lambda *a, **k: None)
+    with auth_app.connect() as db:
+        hidden = db.execute("""SELECT COUNT(*) FROM properties p WHERE p.status='Rented' AND EXISTS
+                               (SELECT 1 FROM units u WHERE u.property_id=p.id AND u.status='Available')""").fetchone()[0]
+    assert hidden == 0

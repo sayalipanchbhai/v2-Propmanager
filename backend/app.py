@@ -712,6 +712,10 @@ def init_db():
                     db.execute("UPDATE applications SET unit_id=? WHERE id=?", (unit["id"], application["id"]))
                     db.execute("UPDATE units SET status='Rented' WHERE id=?", (unit["id"],))
 
+            # Relist homes that older code marked Rented while units were still free.
+            db.execute("""UPDATE properties SET status='Available' WHERE status='Rented' AND EXISTS
+                          (SELECT 1 FROM units u WHERE u.property_id=properties.id AND u.status='Available')""")
+
             db.execute("CREATE INDEX IF NOT EXISTS idx_commission_cycles_period_status ON commission_cycles(billing_period,status)")
 
 
@@ -2932,11 +2936,11 @@ def run_seed(reset=False, force=False, echo=print):
                             (email, name, role, hasher.hash(DEMO_PASSWORDS[email]), now - 60 * day))
         return cursor.lastrowid
 
-    def add_property(title, property_type, address, rent, units, image_index, status="Available"):
+    def add_property(title, property_type, address, rent, units, image_index):
         cursor = db.execute("""INSERT INTO properties(owner_id,title,property_type,address,description,monthly_rent,
-                               bedrooms,unit_count,status,image_url,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+                               bedrooms,unit_count,status,image_url,created_at) VALUES(?,?,?,?,?,?,?,?,'Available',?,?)""",
                             (owner_id, title, property_type, address, "Demo listing with verified units and broker coordination.",
-                             rent, 2 if property_type == "Apartment" else 1, units, status, STOCK_IMAGES[image_index], now - 45 * day))
+                             rent, 2 if property_type == "Apartment" else 1, units, STOCK_IMAGES[image_index], now - 45 * day))
         property_id = cursor.lastrowid
         prefix = {"Apartment": "Flat", "PG/Hostel": "Room", "Office/Commercial": "Suite"}[property_type]
         for number in range(1, units + 1):
@@ -2956,7 +2960,8 @@ def run_seed(reset=False, force=False, echo=print):
         if status == "Accepted" and unit_id:
             db.execute("UPDATE units SET status='Rented' WHERE id=?", (unit_id,))
         if status == "Accepted":
-            db.execute("UPDATE properties SET status='Rented' WHERE id=?", (property_id,))
+            db.execute("""UPDATE properties SET status='Rented' WHERE id=? AND NOT EXISTS
+                          (SELECT 1 FROM units WHERE property_id=? AND status='Available')""", (property_id, property_id))
         cursor = db.execute("""INSERT INTO applications(property_id,renter_id,message,status,unit_id,accepted_at,ended_at,created_at)
                                VALUES(?,?,?,?,?,?,NULL,?)""",
                             (property_id, renter_id, message, status, unit_id,
@@ -3007,9 +3012,9 @@ def run_seed(reset=False, force=False, echo=print):
         renter_b = add_user(DEMO_EMAILS["renter_b"], "Arjun Nair", "renter")
         renter_c = add_user(DEMO_EMAILS["renter_c"], "Tara Deshmukh", "renter")
 
-        apartment = add_property("Lavender Apartments", "Apartment", "Baner, Pune", 32000, 4, 0, "Rented")
-        pg = add_property("Willow PG Rooms", "PG/Hostel", "Kothrud, Pune", 14500, 6, 1, "Rented")
-        office = add_property("Cedar Business Park", "Office/Commercial", "Hinjawadi, Pune", 185000, 3, 2, "Rented")
+        apartment = add_property("Lavender Apartments", "Apartment", "Baner, Pune", 32000, 4, 0)
+        pg = add_property("Willow PG Rooms", "PG/Hostel", "Kothrud, Pune", 14500, 6, 1)
+        office = add_property("Cedar Business Park", "Office/Commercial", "Hinjawadi, Pune", 185000, 3, 2)
         available = [
             add_property("Sunrise Residency", "Apartment", "Koregaon Park, Pune", 28000, 3, 3),
             add_property("Garden View Lofts", "Apartment", "FC Road, Pune", 36000, 4, 4),
