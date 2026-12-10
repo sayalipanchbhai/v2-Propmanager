@@ -39,3 +39,7 @@ def test_feedback_documents_and_preventive_endpoints(client):
     })
     assert preventive.status_code == 201
     assert owner.get(f"/api/orgs/{org_id}/preventive").get_json()["preventive"][0]["title"] == "Quarterly HVAC check"
+    # A missing, unknown or other-organization property/vendor is a clear 400, not a server crash.
+    for bad in ({}, {"property_id": 0}, {"property_id": 999999}, {"property_id": property_id, "vendor_id": 999999}):
+        response = post_json(owner, f"/api/orgs/{org_id}/preventive", {"title": "Check", "next_date": 1990000000, **bad})
+        assert response.status_code == 400, bad

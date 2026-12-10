@@ -12,7 +12,7 @@ The app covers: role-aware accounts, searchable listings with a map, unit-level 
 v2-Propmanager-main/
 ├── backend/          Flask API, SQLite/Postgres support, pytest suite
 ├── docs/             PRD, API, deployment, operations, legal and feature script
-├── src/              v2 frontend (main.js, services, hooks, data, CSS)
+├── src/              v2 frontend (main.js, services, data, CSS)
 │   ├── services/     apiClient.js + backendAdapter.js (maps backend JSON to v2 models)
 │   ├── data/         demoData.js fallback for VITE_DATA_MODE=demo
 │   └── styles.css    v2 visual system

@@ -13,9 +13,6 @@ ppt
 .github
 *.pdf
 *.pptx
-Procfile
-railway.json
-render.yaml
 __pycache__
 *.py[cod]
 *.sqlite3

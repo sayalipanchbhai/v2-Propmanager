@@ -221,3 +221,21 @@ def test_broker_cannot_link_property_to_missing_organization(client):
     create_broker()
     login(broker, "broker@example.test")
     assert post_json(broker, f"/api/orgs/999/properties/{property_id}", {}).status_code == 403
+
+
+def test_unlinked_ticket_rejects_unknown_assignee_and_vendor(client):
+    owner, renter, broker = client, auth_app.app.test_client(), auth_app.app.test_client()
+    register(owner, "owner@example.test", "owner")
+    register(renter, "renter@example.test")
+    create_broker()
+    login(broker, "broker@example.test")
+    property_id = post_json(owner, "/api/properties", {"title": "Lavender Apartments", "address": "Baner, Pune",
+                            "monthly_rent": 32000, "property_type": "Apartment", "unit_count": 1}).get_json()["property"]["id"]
+    application_id = post_json(renter, "/api/applications", {"property_id": property_id}).get_json()["id"]
+    post_json(owner, f"/api/applications/{application_id}/decision", {"status": "Accepted"})
+    ticket_id = post_json(renter, "/api/tickets", {"property_id": property_id, "title": "Leaking tap",
+                          "description": "The tap keeps dripping", "category": "Plumbing", "priority": "Low"}).get_json()["id"]
+    assert patch_json(broker, f"/api/tickets/{ticket_id}/operations", {"assignee_id": 999999}).status_code == 400
+    assert patch_json(broker, f"/api/tickets/{ticket_id}/operations", {"vendor_id": 999999}).status_code == 400
+    broker_id = broker.get("/api/auth/me").get_json()["user"]["id"]
+    assert patch_json(broker, f"/api/tickets/{ticket_id}/operations", {"assignee_id": broker_id}).status_code == 200

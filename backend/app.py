@@ -1450,7 +1450,7 @@ def create_enquiry(property_id):
                           VALUES(?,?,?,?,'Website','New',?,?,?)""",
                        (prop["org_id"], user["name"], user["email"], "", f"Enquiry: {message} · visit {visit_date}", now, now))
             notify(db, prop["owner_id"], "enquiry", "New viewing enquiry",
-                   f"{user['name']} asked about {prop['title']}.", f"/enquiries", now)
+                   f"{user['name']} asked about {prop['title']}.", "/enquiries", now)
             for member in db.execute("""SELECT u.id FROM org_members m JOIN users u ON u.id=m.user_id
                                         WHERE m.org_id=? AND m.role IN ('org_admin','broker','manager')""", (prop["org_id"],)).fetchall():
                 notify(db, member["id"], "enquiry", "New marketplace enquiry", f"{prop['title']} · {user['name']}", "/enquiries", now)
@@ -1944,13 +1944,23 @@ def create_preventive(org_id):
     try: next_date = int(body.get("next_date"))
     except (TypeError, ValueError): return api_error("Choose a next service date.", 400)
     if not title: return api_error("Enter a maintenance title.", 400)
+    try:
+        property_id = int(body.get("property_id") or 0) or None
+        vendor_id = int(body.get("vendor_id") or 0) or None
+    except (TypeError, ValueError):
+        return api_error("Choose a valid property and vendor.", 400)
     with connect() as db:
         _, error = require_org(db, org_id, user)
         if error: return error
+        # The property is required; the vendor is optional. Both must belong to this organization.
+        if not property_id or not db.execute("SELECT 1 FROM properties WHERE id=? AND org_id=?", (property_id, org_id)).fetchone():
+            return api_error("Choose a property from this organization.", 400)
+        if vendor_id and not db.execute("SELECT 1 FROM vendors WHERE id=? AND org_id=?", (vendor_id, org_id)).fetchone():
+            return api_error("Choose a vendor from this organization.", 400)
         cursor = db.execute("""INSERT INTO preventive_maintenance(org_id,property_id,title,frequency,next_date,vendor_id,status,created_at)
                                VALUES(?,?,?,?,?,?, 'Scheduled',?)""",
-                            (org_id, int(body.get("property_id") or 0), title,
-                             str(body.get("frequency", "Monthly"))[:40], next_date, body.get("vendor_id") or None, int(time.time())))
+                            (org_id, property_id, title,
+                             str(body.get("frequency", "Monthly"))[:40], next_date, vendor_id, int(time.time())))
         audit(db, user, "preventive.created", "preventive", cursor.lastrowid, title, org_id)
         row = db.execute("SELECT * FROM preventive_maintenance WHERE id=?", (cursor.lastrowid,)).fetchone()
     return jsonify(preventive=dict(row)), 201
@@ -2580,7 +2590,7 @@ def update_commission(commission_id):
         row = db.execute("""SELECT p.org_id FROM commission_cycles c JOIN applications a ON a.id=c.application_id
                             JOIN properties p ON p.id=a.property_id WHERE c.id=?""", (commission_id,)).fetchone()
         if not row: return api_error("Commission record not found.", 404)
-        cur = db.execute("UPDATE commission_cycles SET status=? WHERE id=?", (status, commission_id))
+        db.execute("UPDATE commission_cycles SET status=? WHERE id=?", (status, commission_id))
         audit(db, user, "commission.updated", "commission_cycle", commission_id, status, row["org_id"])
     return jsonify(status=status)
 
@@ -2727,8 +2737,11 @@ def operate_ticket(ticket_id):
             try: assignee_id = int(raw) if raw not in (None, "") else None
             except (TypeError, ValueError): return api_error("Choose a valid assignee.", 400)
             if assignee_id is not None:
-                member = db.execute("SELECT 1 FROM org_members WHERE org_id=? AND user_id=?", (row["org_id"], assignee_id)).fetchone() if row["org_id"] else None
-                if row["org_id"] and not member: return api_error("Choose a member of this organization.", 400)
+                if row["org_id"]:
+                    member = db.execute("SELECT 1 FROM org_members WHERE org_id=? AND user_id=?", (row["org_id"], assignee_id)).fetchone()
+                    if not member: return api_error("Choose a member of this organization.", 400)
+                elif not db.execute("SELECT 1 FROM users WHERE id=? AND role='broker'", (assignee_id,)).fetchone():
+                    return api_error("Choose a broker to handle this unlinked issue.", 400)
             updates.append("assignee_id=?")
             notes.append(f"assignee={assignee_id}")
         if "vendor_id" in body:
@@ -2736,8 +2749,9 @@ def operate_ticket(ticket_id):
             try: vendor_id = int(raw) if raw not in (None, "") else None
             except (TypeError, ValueError): return api_error("Choose a valid vendor.", 400)
             if vendor_id is not None:
-                vendor = db.execute("SELECT 1 FROM vendors WHERE id=? AND org_id=?", (vendor_id, row["org_id"])).fetchone() if row["org_id"] else None
-                if row["org_id"] and not vendor: return api_error("Choose a vendor from this organization.", 400)
+                vendor = (db.execute("SELECT 1 FROM vendors WHERE id=? AND org_id=?", (vendor_id, row["org_id"])).fetchone()
+                          if row["org_id"] else db.execute("SELECT 1 FROM vendors WHERE id=?", (vendor_id,)).fetchone())
+                if not vendor: return api_error("Choose a valid vendor.", 400)
             updates.append("vendor_id=?")
             notes.append(f"vendor={vendor_id}")
         if "scheduled_at" in body:

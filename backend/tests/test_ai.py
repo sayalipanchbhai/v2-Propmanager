@@ -1,5 +1,5 @@
 from backend import app as auth_app
-from backend.tests.conftest import create_broker, login, patch_json, post_json, register
+from backend.tests.conftest import create_broker, login, post_json, register
 
 
 def test_assistant_fallback_navigation(client, monkeypatch):

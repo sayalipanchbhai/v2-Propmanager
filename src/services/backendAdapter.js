@@ -236,9 +236,6 @@ async function loadAll() {
   return result;
 }
 
-function empty() {
-  return { properties: [], units: [], tenants: [], technicians: [], requests: [], visits: [], preventive: [], notifications: [], activity: [], documents: [], payments: [], meetings: [], leads: [], vendors: [], orgs: [], applications: [], orgDetail: null, shortlists: [], savedSearches: [], analytics: {}, orgAnalytics: {}, commissions: [] };
-}
 
 export async function loadCollection(collection) {
   // If cachePromise was set to null by invalidate(), loadAll() must be called.
@@ -247,14 +244,6 @@ export async function loadCollection(collection) {
   return data[collection] || [];
 }
 
-const endpoints = {
-  properties: '/properties',
-  requests: '/tickets',
-  tenants: null,
-  units: null,
-  technicians: null,
-  documents: null,
-};
 
 export async function createRecord(collection, payload) {
   invalidate();
