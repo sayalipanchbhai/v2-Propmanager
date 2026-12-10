@@ -38,7 +38,8 @@ def test_postgres_cursor_execute_returns_wrapper():
     assert wrapper.executemany("SELECT 1", []) is wrapper
 
 
-def test_commission_generation_skips_when_period_exists(monkeypatch):
+def test_commission_generation_is_one_query_when_nothing_is_missing(monkeypatch):
+    # Reads call this on every request: with no rental missing a charge it must cost a single query.
     called = []
     class FakeDb:
         def __enter__(self): return self
@@ -46,12 +47,11 @@ def test_commission_generation_skips_when_period_exists(monkeypatch):
         def execute(self, sql, params=()):
             called.append(sql)
             class R:
-                def fetchone(self): return {"1": 1}
+                def fetchall(self): return []
             return R()
     monkeypatch.setattr(auth_app, "connect", lambda: FakeDb())
     assert auth_app.generate_commission_cycles("2030-01") == 0
     assert len(called) == 1
-    assert "commission_cycles WHERE billing_period" in called[0]
 
 
 def test_postgres_executescript_batches_statements():

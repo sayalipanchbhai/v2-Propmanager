@@ -829,31 +829,23 @@ def require_csrf():
     return None
 
 
-_session_user_cache = {}
-SESSION_CACHE_TTL = 0  # per-process cache disabled: sign-out must apply across all workers
-
-
 def current_user():
+    # Always read the session table: an in-process cache let a signed-out cookie keep
+    # working in other Gunicorn workers.
     raw_token = request.cookies.get("pm_session", "")
     if not raw_token:
         return None
     token_hash = hashlib.sha256(raw_token.encode()).hexdigest()
     now = int(time.time())
-    cached = _session_user_cache.get(token_hash)
-    if cached and cached[0] > now:
-        return cached[1]
     with connect() as db:
         row = db.execute("""
-            SELECT u.id, u.email, u.name, u.role, u.created_at, s.expires_at AS session_expires
+            SELECT u.id, u.email, u.name, u.role, u.created_at
             FROM auth_sessions s JOIN users u ON u.id = s.user_id
             WHERE s.token_hash = ? AND s.expires_at > ?
         """, (token_hash, now)).fetchone()
     if not row:
-        _session_user_cache.pop(token_hash, None)
         return None
-    user = {key: row[key] for key in ("id", "email", "name", "role", "created_at")}
-    _session_user_cache[token_hash] = (min(now + SESSION_CACHE_TTL, row["session_expires"]), user)
-    return user
+    return {key: row[key] for key in ("id", "email", "name", "role", "created_at")}
 
 
 def set_csrf_cookie(response):
@@ -880,7 +872,6 @@ def issue_session(response, user_id):
         old_token = request.cookies.get("pm_session", "")
         if old_token:
             old_hash = hashlib.sha256(old_token.encode()).hexdigest()
-            _session_user_cache.pop(old_hash, None)
             db.execute("DELETE FROM auth_sessions WHERE token_hash = ?", (old_hash,))
         db.execute("INSERT INTO auth_sessions(token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)",
                    (hashlib.sha256(token.encode()).hexdigest(), user_id, now + 60 * 60 * 24 * 7, now))
@@ -1069,9 +1060,6 @@ def update_me():
     if not 2 <= len(name) <= 80: return api_error("Name must be between 2 and 80 characters.", 400)
     with connect() as db:
         db.execute("UPDATE users SET name=? WHERE id=?", (name,user["id"]))
-    raw_token = request.cookies.get("pm_session", "")
-    if raw_token:
-        _session_user_cache.pop(hashlib.sha256(raw_token.encode()).hexdigest(), None)
     updated = current_user()
     return jsonify(user=updated)
 
@@ -1258,6 +1246,15 @@ def update_property(property_id):
         current = db.execute("SELECT * FROM properties WHERE id=? AND owner_id=?", (property_id, user["id"])).fetchone()
         if not current or current["status"] == "Rented":
             return api_error("Listing not found or already rented.", 404)
+        # Shrinking removes free units that no application refers to, so unit_count stays real.
+        current_units = db.execute("SELECT COUNT(*) FROM units WHERE property_id=?", (property_id,)).fetchone()[0]
+        removable = []
+        if unit_count < current_units:
+            removable = db.execute("""SELECT id FROM units u WHERE property_id=? AND status='Available'
+                                      AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.unit_id=u.id)
+                                      ORDER BY id DESC LIMIT ?""", (property_id, current_units - unit_count)).fetchall()
+            if len(removable) < current_units - unit_count:
+                return api_error("Some units are rented or have applications, so the unit count can't go that low.", 409)
         image_url = current["image_url"] if "image_url" not in body else image_url
         for key in ("amenities", "furnished", "latitude", "longitude", "deposit_paise", "available_from"):
             if key not in body:
@@ -1270,11 +1267,14 @@ def update_property(property_id):
                           extras["deposit_paise"],extras["available_from"],property_id,user["id"]))
         if not cur.rowcount: return api_error("Listing not found or already rented.", 404)
         now = int(time.time())
-        current_units = db.execute("SELECT COUNT(*) FROM units WHERE property_id=?", (property_id,)).fetchone()[0]
+        for unit in removable:
+            db.execute("DELETE FROM units WHERE id=?", (unit["id"],))
         for number in range(current_units + 1, unit_count + 1):
             db.execute("INSERT INTO units(property_id,unit_label,monthly_rent,status,created_at) VALUES(?,?,?,'Available',?)",
                        (property_id, f"Unit {number}", rent, now))
         db.execute("UPDATE units SET monthly_rent=? WHERE property_id=? AND status='Available'", (rent, property_id))
+        db.execute("""UPDATE properties SET status='Rented' WHERE id=? AND status='Available' AND NOT EXISTS
+                      (SELECT 1 FROM units WHERE property_id=? AND status='Available')""", (property_id, property_id))
         row = db.execute("SELECT p.*,u.name owner_name FROM properties p JOIN users u ON u.id=p.owner_id WHERE p.id=?", (property_id,)).fetchone()
     return jsonify(property=dict(row))
 
@@ -1487,7 +1487,8 @@ def add_unit(property_id):
         row = db.execute("""INSERT INTO units(property_id,unit_label,monthly_rent,status,created_at)
                             VALUES(?,?,?,'Available',?) RETURNING id,unit_label,monthly_rent,status""",
                          (property_id, unit_label, rent, int(time.time()))).fetchone()
-        db.execute("UPDATE properties SET unit_count=unit_count+1 WHERE id=?", (property_id,))
+        db.execute("""UPDATE properties SET unit_count=unit_count+1,
+                      status=CASE WHEN status='Rented' THEN 'Available' ELSE status END WHERE id=?""", (property_id,))
     return jsonify(unit=dict(row)), 201
 
 
@@ -2438,7 +2439,10 @@ def decide_application(application_id):
                    (status, now if status == "Accepted" else None, unit_id,
                     reason if status == "Declined" else "", application_id))
         if status == "Accepted":
-            db.execute("UPDATE properties SET status='Rented' WHERE id=?", (application["property_id"],))
+            # Multi-unit homes stay listed while any unit is still free.
+            db.execute("""UPDATE properties SET status='Rented' WHERE id=? AND NOT EXISTS
+                          (SELECT 1 FROM units WHERE property_id=? AND status='Available')""",
+                       (application["property_id"], application["property_id"]))
         record_application_event(db, application_id, user["id"], "decision", "Pending", status,
                                  reason if status == "Declined" else "", now)
         audit(db, user, f"application.{status.lower()}", "application", application_id, reason, application["org_id"])
@@ -2474,14 +2478,13 @@ def generate_commission_cycles(billing_period, application_id=None):
     if application_id is not None:
         query += " AND a.id=?"
         params.append(application_id)
+    # Reads call this on every request, so only fetch rentals still missing a charge
+    # for this period. (Checking "any charge exists" skipped every other rental
+    # whenever a single acceptance happened first in a new month.)
+    query += """ AND (SELECT COUNT(*) FROM commission_cycles c
+                      WHERE c.application_id=a.id AND c.billing_period=?) < 2"""
+    params.append(billing_period)
     with connect() as db:
-        # Reads call this on every request. Skip the per-application work when
-        # cycles for this period already exist (accept flows pass an explicit
-        # application_id and still generate their own cycles).
-        if application_id is None:
-            existing = db.execute("SELECT 1 FROM commission_cycles WHERE billing_period=? LIMIT 1", (billing_period,)).fetchone()
-            if existing:
-                return 0
         eligible = db.execute(query, params).fetchall()
         created = 0
         for application in eligible:
@@ -2524,7 +2527,7 @@ def end_rental(application_id):
         db.execute("UPDATE applications SET status='Ended',ended_at=? WHERE id=?", (now,application_id))
         if rental["unit_id"]:
             db.execute("UPDATE units SET status='Available' WHERE id=?", (rental["unit_id"],))
-        db.execute("UPDATE properties SET status='Available' WHERE id=?", (rental["property_id"],))
+        db.execute("UPDATE properties SET status='Available' WHERE id=? AND status='Rented'", (rental["property_id"],))
         record_application_event(db, application_id, user["id"], "rental_ended", "Accepted", "Ended", reason, now)
         audit(db, user, "rental.ended", "application", application_id, reason, rental["org_id"])
         message = f"The rental for {rental['property_title']} has ended. {reason}".strip()
@@ -2852,7 +2855,6 @@ def logout():
     raw_token = request.cookies.get("pm_session", "")
     if raw_token:
         token_hash = hashlib.sha256(raw_token.encode()).hexdigest()
-        _session_user_cache.pop(token_hash, None)
         with connect() as db:
             db.execute("DELETE FROM auth_sessions WHERE token_hash = ?", (token_hash,))
     response = make_response(jsonify(status="signed_out"))

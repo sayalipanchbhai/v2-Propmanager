@@ -35,7 +35,9 @@ def test_owner_listing_renter_application_and_owner_decision(client):
     decision = post_json(owner, f"/api/applications/{application_id}/decision", {"status": "Accepted"})
     assert decision.status_code == 200
     assert renter.get("/api/applications").get_json()["applications"][0]["status"] == "Accepted"
-    assert renter.get("/api/properties").get_json()["properties"] == []
+    # Two units were created (bedrooms: 2) and one is now rented: still listed, one unit left.
+    listed = renter.get("/api/properties").get_json()["properties"]
+    assert [row["available_units"] for row in listed] == [1]
     assert renter.get("/api/dashboard").get_json()["summary"]["applications"] == 1
     assert post_json(owner, f"/api/applications/{application_id}/decision", {"status": "Declined"}).status_code == 404
 
