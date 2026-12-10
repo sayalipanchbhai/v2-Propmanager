@@ -1280,7 +1280,11 @@ def get_property(property_id):
             WHERE p.id=?""", (property_id,)).fetchone()
         if not row: return api_error("Listing not found.", 404)
         is_privileged = user and user["role"] in ("owner", "broker")
-        if row["status"] != "Available" and not (is_privileged and (user["role"] == "broker" or row["owner_id"] == user["id"])):
+        # A rented listing leaves public view, but the renter living there still needs it.
+        is_tenant = bool(user and user["role"] == "renter" and db.execute(
+            "SELECT 1 FROM applications WHERE renter_id=? AND property_id=? AND status='Accepted'",
+            (user["id"], property_id)).fetchone())
+        if row["status"] != "Available" and not is_tenant and not (is_privileged and (user["role"] == "broker" or row["owner_id"] == user["id"])):
             return api_error("Listing not found.", 404)
         units = db.execute("SELECT id,unit_label,monthly_rent,status FROM units WHERE property_id=? ORDER BY id", (property_id,)).fetchall()
         similar = db.execute("""SELECT id,title,monthly_rent,image_url,property_type,address FROM properties

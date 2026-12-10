@@ -158,3 +158,26 @@ def test_seed_demo_cli_is_idempotent_and_resettable(client):
     assert reset.exit_code == 0, reset.output
     with auth_app.connect() as db:
         assert db.execute("SELECT COUNT(*) FROM users WHERE email LIKE '%@propmanager.demo'").fetchone()[0] == 5
+
+
+def test_renter_can_view_their_rented_home_but_others_cannot(client):
+    owner = client
+    tenant = auth_app.app.test_client()
+    stranger = auth_app.app.test_client()
+    register(owner, "owner@example.test", "owner", "Portfolio Owner")
+    register(tenant, "tenant@example.test", name="Tenant")
+    register(stranger, "stranger@example.test", name="Stranger")
+
+    property_id = post_json(owner, "/api/properties", {
+        "title": "Lavender Apartments", "address": "Baner, Pune", "monthly_rent": 32000,
+        "property_type": "Apartment", "unit_count": 1,
+    }).get_json()["property"]["id"]
+    application_id = post_json(tenant, "/api/applications", {"property_id": property_id}).get_json()["id"]
+    assert post_json(owner, f"/api/applications/{application_id}/decision", {"status": "Accepted"}).status_code == 200
+
+    # Once rented, the listing leaves public search, but its tenant still needs it to report issues.
+    assert property_id not in [row["id"] for row in tenant.get("/api/properties").get_json()["properties"]]
+    home = tenant.get(f"/api/properties/{property_id}")
+    assert home.status_code == 200
+    assert home.get_json()["property"]["status"] == "Rented"
+    assert stranger.get(f"/api/properties/{property_id}").status_code == 404

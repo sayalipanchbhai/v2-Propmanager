@@ -83,6 +83,15 @@ async function loadAll() {
     safe(request('/shortlists'), { properties: [] }),
     safe(request('/saved-searches'), { searches: [] }),
   ]);
+  // Renters only see Available listings, so homes they already rent are missing from
+  // /properties. Load those separately so their home, units and issue form work.
+  const listedIds = new Set(propertiesData.properties.map((row) => row.id));
+  const rentedIds = [...new Set(applicationsData.applications
+    .filter((row) => row.status === 'Accepted' && !listedIds.has(row.property_id)).map((row) => row.property_id))];
+  const rentedHomes = await Promise.all(rentedIds.map((id) =>
+    safe(request(`/properties/${id}`).then((data) => ({ ...data.property, myRental: true })), null)));
+  propertiesData.properties.push(...rentedHomes.filter(Boolean));
+
   const orgs = orgsData.organizations || [];
   const orgId = orgs[0]?.id || null;
 
@@ -130,6 +139,7 @@ async function loadAll() {
       furnishing: row.furnished || 'Unfurnished', amenities: String(row.amenities || '').split(',').map((item) => item.trim()).filter(Boolean),
       availability: row.status === 'Available' ? 'Available' : 'Occupied', image: row.image_url,
       verification_status: row.verification_status, org_id: row.org_id, lat: row.latitude, lng: row.longitude,
+      myRental: Boolean(row.myRental),
     };
   });
 
@@ -154,9 +164,11 @@ async function loadAll() {
 
   const requests = ticketsData.tickets.map((row) => ({
     id: row.id, title: row.title, description: row.description, category: row.category,
-    priority: row.priority, status: row.status === 'Skipped' ? 'Resolved' : row.status,
+    priority: row.priority, status: row.status === 'Skipped' ? 'Resolved' : row.status, rawStatus: row.status,
     tenantId: row.renter_id, propertyId: row.property_id, unitId: tenantIdFor(row.property_id, row.renter_id),
-    technicianId: row.assignee_id || '', vendorId: row.vendor_id || '',
+    // Vendors share the technician picker with org members, prefixed "v-" to keep the ids distinct.
+    technicianId: row.assignee_id || (row.vendor_id ? `v-${row.vendor_id}` : ''), vendorId: row.vendor_id || '',
+    managerNote: row.manager_note || '',
     createdAt: ts(row.created_at), updatedAt: ts(row.updated_at), scheduledAt: ts(row.scheduled_at),
     estimatedCost: rupees(row.repair_cost_paise), emergency: Boolean(row.emergency),
     isOverdue: Boolean(row.is_overdue), similarCount: row.similar_issue_count, residentCount: row.similar_resident_count,
@@ -169,6 +181,11 @@ async function loadAll() {
   const visits = requests.filter((row) => row.scheduledAt).map((row) => ({
     id: `s-${row.id}`, requestId: row.id, technicianId: row.technicianId, startsAt: row.scheduledAt,
     duration: '1 hr', status: 'Confirmed',
+  }));
+
+  const preventive = (preventiveData.preventive || []).map((row) => ({
+    id: row.id, title: row.title, propertyId: row.property_id, frequency: row.frequency,
+    nextDate: ts(row.next_date), vendorId: row.vendor_id ? `v-${row.vendor_id}` : '', status: row.status,
   }));
 
   const notifications = notificationsData.notifications.map((row) => ({
@@ -203,7 +220,7 @@ async function loadAll() {
   snapshot = { user, orgId, orgs };
   const result = {
     properties, units: unitsView, tenants, technicians, requests, visits,
-    preventive: preventiveData.preventive || [], notifications, activity, documents, payments, meetings,
+    preventive, notifications, activity, documents, payments, meetings,
     leads: leads.leads, vendors: vendors.vendors, orgs,
     shortlists: shortlists.properties.map((row) => row.id), savedSearches: savedSearches.searches,
     applications: applicationsData.applications,
@@ -256,9 +273,19 @@ export async function createRecord(collection, payload) {
 export async function updateRecord(collection, id, patch) {
   invalidate();
   if (collection === 'requests') {
-    const statusPatch = patch.status ? request(`/tickets/${id}`, { method: 'PATCH', body: JSON.stringify({ status: patch.status, manager_note: patch.manager_note || '' }) }) : null;
+    // The status endpoint replaces manager_note, so always send the current note:
+    // the newest internal comment (where a new note is added), else the stored one.
+    const latestInternal = (patch.comments || []).filter((c) => c.visibility === 'Internal').at(-1)?.text;
+    const managerNote = patch.manager_note ?? latestInternal ?? patch.managerNote ?? '';
+    // Skipped issues display as Resolved; don't silently turn them into Resolved on unrelated edits.
+    const status = patch.status === 'Resolved' && patch.rawStatus === 'Skipped' ? 'Skipped' : patch.status;
+    const statusPatch = status ? request(`/tickets/${id}`, { method: 'PATCH', body: JSON.stringify({ status, manager_note: managerNote }) }) : null;
     const ops = {};
-    if ('technicianId' in patch) ops.assignee_id = patch.technicianId || null;
+    if ('technicianId' in patch) {
+      const assigned = String(patch.technicianId || '');
+      if (assigned.startsWith('v-')) { ops.vendor_id = Number(assigned.slice(2)); ops.assignee_id = null; }
+      else { ops.assignee_id = assigned ? Number(assigned) : null; ops.vendor_id = null; }
+    }
     if ('estimatedCost' in patch) ops.repair_cost_paise = Math.round(Number(patch.estimatedCost || 0) * 100);
     if ('scheduledAt' in patch) ops.scheduled_at = patch.scheduledAt ? Math.floor(new Date(patch.scheduledAt).getTime() / 1000) : null;
     if ('emergency' in patch) ops.emergency = Boolean(patch.emergency);
