@@ -52,6 +52,9 @@ def test_existing_returning_clause_is_left_alone():
 
 
 PG_URL = os.environ.get("PM_TEST_PG_URL")
+if os.environ.get("PM_REQUIRE_POSTGRES") and not PG_URL:
+    # The CI Postgres job sets this: never let its tests skip silently.
+    raise RuntimeError("PM_REQUIRE_POSTGRES is set but PM_TEST_PG_URL is missing.")
 needs_pg = pytest.mark.skipif(not PG_URL, reason="set PM_TEST_PG_URL to run Postgres integration tests")
 
 
