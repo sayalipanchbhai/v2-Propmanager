@@ -214,10 +214,16 @@ def pg_row_factory(cursor):
 
 
 class PostgresCursor:
-    """Delegates to psycopg's cursor and adds sqlite3-style lastrowid."""
+    """Delegates to psycopg's cursor and adds sqlite3-style lastrowid.
+
+    lastrowid is captured when the INSERT runs (via RETURNING), like sqlite3. Reading
+    LASTVAL() later returned the id of whatever was inserted last (an audit row,
+    a notification), and failed outright once the connection was back in the pool.
+    """
 
     def __init__(self, cursor):
         self._cursor = cursor
+        self._lastrowid = None
 
     def __getattr__(self, name):
         return getattr(self._cursor, name)
@@ -241,8 +247,10 @@ class PostgresCursor:
 
     @property
     def lastrowid(self):
-        row = self._cursor.execute("SELECT LASTVAL()").fetchone()
-        return list(row.values())[0] if row else None
+        return self._lastrowid
+
+
+INSERT_WITHOUT_RETURNING = re.compile(r"^\s*INSERT\b(?!.*\bRETURNING\b)", re.IGNORECASE | re.DOTALL)
 
 
 class PostgresConnection:
@@ -262,7 +270,16 @@ class PostgresConnection:
         placeholders = re.sub(r"'(?:''|[^'])*'", "''", sql).count("?")
         if placeholders != len(params):
             raise ValueError(f"SQL has {placeholders} placeholders but {len(params)} parameters: {sql[:160]}")
-        return self.cursor.execute(pg_sql(sql), tuple(params))
+        # A cursor per statement, as in sqlite3: a result kept by the caller (rowcount,
+        # lastrowid, rows) must not be replaced by later statements on the connection.
+        cursor = PostgresCursor(self.raw.cursor())
+        statement = pg_sql(sql)
+        if INSERT_WITHOUT_RETURNING.match(statement):
+            cursor.execute(statement.rstrip().rstrip(";") + " RETURNING *", tuple(params))
+            row = cursor.fetchone()
+            cursor._lastrowid = row.get("id") if row else None
+            return cursor
+        return cursor.execute(statement, tuple(params))
 
     def executemany(self, sql, seq):
         return self.cursor.executemany(pg_sql(sql), seq)
@@ -296,12 +313,6 @@ class PostgresConnection:
         # reuse them instead of paying a new TLS handshake on every request.
         if not getattr(self, "REUSABLE", False):
             self.close()
-
-    @property
-    def lastrowid(self):
-        row = self.cursor.execute("SELECT LASTVAL()").fetchone()
-        return list(row.values())[0] if row else None
-
 
 class PooledPostgresConnection(PostgresConnection):
     """Borrows a connection from the pool and returns it on context exit."""
@@ -719,6 +730,14 @@ def init_db():
             db.execute("CREATE INDEX IF NOT EXISTS idx_commission_cycles_period_status ON commission_cycles(billing_period,status)")
 
 
+class Conflict(Exception):
+    """Raise inside `with connect()` to roll back and answer with an error."""
+
+    def __init__(self, message, status=409):
+        super().__init__(message)
+        self.message, self.status = message, status
+
+
 def api_error(message, status):
     return jsonify(error=message), status
 
@@ -735,9 +754,13 @@ def notify(db, user_id, kind, title, body="", link="", at=None):
                (user_id, kind, title, body, link, at or int(time.time())))
 
 
+# http(s) only, and none of the characters that can break out of an HTML attribute or CSS url().
+SAFE_URL = re.compile(r"^https?://[^\s\"'<>()\\`]+$", re.IGNORECASE)
+
+
 def valid_image_url(value):
     value = str(value or "").strip()[:500]
-    if value and not value.lower().startswith(("http://", "https://")):
+    if value and not SAFE_URL.match(value):
         return None
     return value
 
@@ -793,7 +816,7 @@ def org_slug(name):
 
 def csv_cell(value):
     text = "" if value is None else str(value)
-    if text and text[0] in ("=", "+", "-", "@"):
+    if text and text[0] in ("=", "+", "-", "@", "\t", "\r"):
         return "'" + text
     return text
 
@@ -943,9 +966,22 @@ def api_method_not_allowed(_error):
     return _error
 
 
+@app.errorhandler(Conflict)
+def conflict(error):
+    return api_error(error.message, error.status)
+
+
 @app.errorhandler(OverflowError)
 def number_out_of_range(_error):
     return api_error("A number in this request is out of range.", 400)
+
+
+if pg_errors:
+    @app.errorhandler(pg_errors.DataError)
+    def invalid_data(_error):
+        # Postgres rejects values SQLite accepts: NUL characters in text and
+        # numbers beyond a 32-bit INTEGER column. The transaction is rolled back.
+        return api_error("Some values in this request are not valid.", 400)
 
 
 @app.errorhandler(413)
@@ -1913,7 +1949,7 @@ def create_document(org_id):
     body = json_body()
     name = str(body.get("name", "")).strip()[:200]
     url = str(body.get("url", "")).strip()[:500]
-    if not name or not url.lower().startswith(("http://", "https://")):
+    if not name or not SAFE_URL.match(url):
         return api_error("Enter a document name and a valid URL.", 400)
     with connect() as db:
         _, error = require_org(db, org_id, user)
@@ -2421,27 +2457,29 @@ def decide_application(application_id):
         if not application: return api_error("Application not found or already decided.", 404)
         unit_id = application["unit_id"]
         if status == "Accepted":
+            # Claims are conditional updates ("only if still Available"), so simultaneous
+            # acceptances can't both get the same unit; a lost race rolls back.
+            def claim(candidate):
+                return db.execute("UPDATE units SET status='Rented' WHERE id=? AND property_id=? AND status='Available'",
+                                  (candidate, application["property_id"])).rowcount == 1
             requested = body.get("unit_id")
             if requested not in (None, ""):
                 try: requested = int(requested)
                 except (TypeError, ValueError): return api_error("Choose a valid unit.", 400)
-                unit = db.execute("SELECT id FROM units WHERE id=? AND property_id=? AND status='Available'",
-                                  (requested, application["property_id"])).fetchone()
-                if not unit: return api_error("Choose an available unit.", 409)
+                if not claim(requested): return api_error("Choose an available unit.", 409)
                 unit_id = requested
-            elif not unit_id:
-                unit = db.execute("SELECT id FROM units WHERE property_id=? AND status='Available' ORDER BY id LIMIT 1",
-                                  (application["property_id"],)).fetchone()
-                if not unit: return api_error("No unit is available for this listing.", 409)
-                unit_id = unit["id"]
+            elif unit_id:
+                if not claim(unit_id): return api_error("The selected unit is no longer available.", 409)
             else:
-                unit = db.execute("SELECT id FROM units WHERE id=? AND property_id=? AND status='Available'",
-                                  (unit_id, application["property_id"])).fetchone()
-                if not unit: return api_error("The selected unit is no longer available.", 409)
-            db.execute("UPDATE units SET status='Rented' WHERE id=?", (unit_id,))
-        db.execute("UPDATE applications SET status=?,accepted_at=?,unit_id=?,decline_reason=? WHERE id=?",
-                   (status, now if status == "Accepted" else None, unit_id,
-                    reason if status == "Declined" else "", application_id))
+                free = db.execute("SELECT id FROM units WHERE property_id=? AND status='Available' ORDER BY id",
+                                  (application["property_id"],)).fetchall()
+                unit_id = next((unit["id"] for unit in free if claim(unit["id"])), None)
+                if not unit_id: return api_error("No unit is available for this listing.", 409)
+        decided = db.execute("UPDATE applications SET status=?,accepted_at=?,unit_id=?,decline_reason=? WHERE id=? AND status='Pending'",
+                             (status, now if status == "Accepted" else None, unit_id,
+                              reason if status == "Declined" else "", application_id))
+        if decided.rowcount != 1:
+            raise Conflict("Application not found or already decided.", 404)
         if status == "Accepted":
             # Multi-unit homes stay listed while any unit is still free.
             db.execute("""UPDATE properties SET status='Rented' WHERE id=? AND NOT EXISTS
@@ -2528,7 +2566,9 @@ def end_rental(application_id):
                             (application_id,user["role"],user["id"])).fetchone()
         if not rental: return api_error("Active rental not found.", 404)
         now = int(time.time())
-        db.execute("UPDATE applications SET status='Ended',ended_at=? WHERE id=?", (now,application_id))
+        ended = db.execute("UPDATE applications SET status='Ended',ended_at=? WHERE id=? AND status='Accepted'", (now,application_id))
+        if ended.rowcount != 1:
+            raise Conflict("Active rental not found.", 404)
         if rental["unit_id"]:
             db.execute("UPDATE units SET status='Available' WHERE id=?", (rental["unit_id"],))
         db.execute("UPDATE properties SET status='Available' WHERE id=? AND status='Rented'", (rental["property_id"],))
@@ -2647,9 +2687,17 @@ def list_tickets():
             if org_id not in settings:
                 setting = db.execute("SELECT overdue_hours,escalation_hours FROM org_settings WHERE org_id=?", (org_id,)).fetchone() if org_id else None
                 settings[org_id] = (setting["overdue_hours"], setting["escalation_hours"]) if setting else (48, 72)
+        photos = {}
+        ids = [row["id"] for row in rows]
+        for start in range(0, len(ids), 500):
+            chunk = ids[start:start + 500]
+            for photo in db.execute(f"SELECT id,ticket_id,url,caption FROM ticket_photos WHERE ticket_id IN ({','.join('?' * len(chunk))}) ORDER BY id",
+                                    chunk).fetchall():
+                photos.setdefault(photo["ticket_id"], []).append({"id": photo["id"], "url": photo["url"], "caption": photo["caption"]})
         tickets = []
         for row in rows:
             item = dict(row)
+            item["photos"] = photos.get(item["id"], [])
             item["age_hours"] = max(0, (now - item["created_at"]) // 3600)
             overdue_hours, escalation_hours = settings.get(item["org_id"], (48, 72))
             item["sla_due_at"] = item["created_at"] + overdue_hours * 3600
@@ -2807,7 +2855,7 @@ def add_ticket_photo(ticket_id):
     if error: return error
     body = json_body()
     url = str(body.get("url", "")).strip()[:500]
-    if not url.lower().startswith(("https://", "http://")):
+    if not SAFE_URL.match(url):
         return api_error("Enter an image URL starting with http:// or https://.", 400)
     caption = str(body.get("caption", "")).strip()[:200]
     with connect() as db:

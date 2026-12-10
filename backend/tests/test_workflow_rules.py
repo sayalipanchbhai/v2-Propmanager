@@ -115,3 +115,26 @@ def test_demo_seed_keeps_partly_rented_homes_listed(client):
         hidden = db.execute("""SELECT COUNT(*) FROM properties p WHERE p.status='Rented' AND EXISTS
                                (SELECT 1 FROM units u WHERE u.property_id=p.id AND u.status='Available')""").fetchone()[0]
     assert hidden == 0
+
+
+def test_ticket_list_includes_photos_and_rejects_attribute_breaking_urls(client):
+    owner, renter = client, auth_app.app.test_client()
+    register(owner, "owner@example.test", "owner")
+    register(renter, "renter@example.test")
+    property_id = make_property(owner, 1)
+    rent(owner, renter, property_id)
+    ticket = post_json(renter, "/api/tickets", {"property_id": property_id, "title": "Leaking tap",
+                       "description": "The tap keeps dripping", "category": "Plumbing", "priority": "Low"}).get_json()["id"]
+    bad = 'https://x.test/a.jpg"><img src=x onerror=alert(1)>'
+    assert post_json(renter, f"/api/tickets/{ticket}/photos", {"url": bad}).status_code == 400
+    assert post_json(owner, "/api/properties", {"title": "Bad image", "address": "Baner, Pune", "monthly_rent": 1000,
+                     "unit_count": 1, "image_url": "https://x.test/a.jpg')\"><b>"}).status_code == 400
+    assert post_json(renter, f"/api/tickets/{ticket}/photos", {"url": "https://example.test/leak.jpg"}).status_code == 201
+    listed = renter.get("/api/tickets").get_json()["tickets"][0]
+    assert [p["url"] for p in listed["photos"]] == ["https://example.test/leak.jpg"]
+
+
+def test_csv_cells_that_spreadsheets_would_run_as_formulas_are_neutralised():
+    for text in ("=HYPERLINK(\"http://x\")", "+1", "-2", "@SUM(A1)", "\tcmd", "\rcmd"):
+        assert auth_app.csv_cell(text).startswith("'")
+    assert auth_app.csv_cell("Leaking tap") == "Leaking tap"
