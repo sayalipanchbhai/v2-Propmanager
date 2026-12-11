@@ -3,13 +3,15 @@ import { request, currentUser, login, register, logout } from './apiClient.js';
 let cachePromise = null;
 let snapshot = { user: null, orgId: null, orgs: [] };
 let activeCacheKey = null;
+// The workspace (organization) the user picked in the sidebar; empty means "first one".
+let activeOrgId = localStorage.getItem('pm-active-org') || '';
 
 const CACHE_PREFIX = 'pm_snapshot_v1_';
 const CACHE_TTL_MS = 60_000;
 
 // Per-persona keys keep demo accounts isolated: switching personas never
 // shows the previous persona's cached workspace.
-const cacheKeyFor = (user) => `${CACHE_PREFIX}${user.id || user.email}`;
+const cacheKeyFor = (user) => `${CACHE_PREFIX}${user.id || user.email}_${activeOrgId || 'default'}`;
 
 function readCachedSnapshot(key) {
   try {
@@ -34,7 +36,7 @@ export const auth = {
     return user;
   },
   register,
-  logout: async () => { await logout(); invalidate(); },
+  logout: async () => { await logout(); setActiveOrg(''); },
   get user() { return snapshot.user; },
   get orgId() { return snapshot.orgId; },
 };
@@ -44,11 +46,19 @@ export const auth = {
 export function invalidate() {
   cachePromise = null;
   snapshot = { user: null, orgId: null, orgs: [] };
-  if (activeCacheKey) {
-    sessionStorage.removeItem(activeCacheKey);
-    activeCacheKey = null;
-  }
+  // Drop every cached workspace: a write in one can change what another shows.
+  try { Object.keys(sessionStorage).filter((key) => key.startsWith(CACHE_PREFIX)).forEach((key) => sessionStorage.removeItem(key)); } catch { /* storage unavailable */ }
+  activeCacheKey = null;
 }
+
+export function setActiveOrg(id) {
+  activeOrgId = String(id || '');
+  if (activeOrgId) localStorage.setItem('pm-active-org', activeOrgId);
+  else localStorage.removeItem('pm-active-org');
+  invalidate();
+}
+
+export function activeOrganizationId() { return activeOrgId; }
 
 async function organizationIdForWrite() {
   if (snapshot.orgId) return snapshot.orgId;
@@ -87,15 +97,16 @@ async function loadAll() {
     return fallback;
   });
   const [
-    propertiesData, applicationsData, ticketsData, commissionsData, dashboardData,
-    notificationsData, orgsData, enquiries, shortlists, savedSearches,
+    propertiesData, applicationsData, ticketsData, commissionsData,
+    notificationsData, orgsData, enquiries, shortlists, savedSearches, analyticsData,
   ] = await Promise.all([
     request('/properties'), request('/applications'), request('/tickets?sort=priority'),
-    request('/commissions'), request('/dashboard'), request('/notifications?limit=100'),
+    request('/commissions'), request('/notifications?limit=100'),
     safe(request('/orgs'), { organizations: [] }),
     safe(request('/enquiries'), { enquiries: [] }),
     safe(request('/shortlists'), { properties: [] }),
     safe(request('/saved-searches'), { searches: [] }),
+    safe(request('/analytics'), {}),
   ]);
   // Renters only see Available listings, so homes they already rent are missing from
   // /properties. Load those separately so their home, units and issue form work.
@@ -107,7 +118,9 @@ async function loadAll() {
   propertiesData.properties.push(...rentedHomes.filter(Boolean));
 
   const orgs = orgsData.organizations || [];
-  const orgId = orgs[0]?.id || null;
+  if (activeOrgId && !orgs.some((org) => String(org.id) === activeOrgId)) activeOrgId = '';
+  const activeOrg = orgs.find((org) => String(org.id) === activeOrgId) || orgs[0] || null;
+  const orgId = activeOrg?.id || null;
 
   const unitsRaw = await Promise.all(propertiesData.properties.map((property) =>
     safe(request(`/properties/${property.id}/units`).then((data) => (data.units || []).map((unit) => ({ ...unit, property_id: property.id }))), [])
@@ -239,12 +252,12 @@ async function loadAll() {
     shortlists: shortlists.properties.map((row) => row.id), savedSearches: savedSearches.searches,
     applications: applicationsData.applications,
     orgDetail: orgId ? {
-      id: orgId, name: orgs[0]?.name || '', role: orgs[0]?.member_role || (user.role === 'broker' ? 'broker' : 'member'),
+      id: orgId, name: activeOrg?.name || '', role: activeOrg?.member_role || (user.role === 'broker' ? 'broker' : 'member'),
       members: assignees.assignees, invitations: [], terms: terms.terms,
       settings: settings.settings, leads: leads.leads, audit: audit.events,
       vendors: vendors.vendors,
     } : null,
-    analytics: dashboardData.summary || {}, orgAnalytics: orgDashboard.summary || {}, commissions: commissionsData.commissions || [],
+    analytics: analyticsData || {}, orgAnalytics: orgDashboard.summary || {}, commissions: commissionsData.commissions || [],
   };
   writeCachedSnapshot(activeCacheKey, result);
   return result;
@@ -263,9 +276,9 @@ export async function createRecord(collection, payload) {
   let operation;
   if (collection === 'requests') {
     const categoryMap = { HVAC: 'Maintenance', Cleaning: 'Cleanliness/facilities', 'Pest control': 'Other', Safety: 'Personal safety' };
-    operation = request('/tickets', { method: 'POST', body: JSON.stringify({ property_id: payload.propertyId, title: payload.title, description: payload.description, category: categoryMap[payload.category] || payload.category, priority: payload.priority }) });
+    operation = request('/tickets', { method: 'POST', body: JSON.stringify({ property_id: payload.propertyId, renter_id: payload.renterId || null, title: payload.title, description: payload.description, category: categoryMap[payload.category] || payload.category, priority: payload.priority }) });
   } else if (collection === 'properties') {
-    operation = request('/properties', { method: 'POST', body: JSON.stringify({ title: payload.name, address: payload.address, monthly_rent: payload.rent || 25000, unit_count: payload.units || 1, image_url: payload.image || '', property_type: payload.propertyType || 'Apartment' }) });
+    operation = request('/properties', { method: 'POST', body: JSON.stringify({ title: payload.name, address: payload.address, monthly_rent: payload.rent || 25000, unit_count: payload.units || 1, image_url: payload.image || '', property_type: payload.propertyType || 'Apartment', org_id: snapshot.orgId || activeOrgId || null }) });
   } else if (collection === 'units') {
     operation = request(`/properties/${payload.propertyId}/units`, { method: 'POST', body: JSON.stringify({ unit_label: payload.number, monthly_rent: payload.rent || 25000 }) });
   } else if (['tenants', 'technicians', 'documents', 'preventive'].includes(collection)) {

@@ -719,3 +719,31 @@ button.user-top:hover .user-top-name{text-decoration:underline}
 
 /* Demo account quick logins */
 .demo-accounts{display:grid;gap:6px;margin-top:14px;padding-top:12px;border-top:1px solid var(--line)}.demo-accounts>span{font-size:9px;letter-spacing:1.2px;color:#8a948c;font-weight:700}.demo-accounts button{display:grid;gap:2px;text-align:left;border:1px solid #dce3db;background:#f9faf8;border-radius:7px;padding:9px 11px;cursor:pointer}.demo-accounts button:hover{background:#edf3eb;border-color:#9fbd9f}.demo-accounts strong{font-size:11px;color:#314137}.demo-accounts small{font-size:9px;color:#7d877f;word-break:break-all}.demo-accounts button:has(.demo-recent){border-color:#9fbd9f;background:#edf3eb}.demo-recent{font:700 8px Manrope;letter-spacing:.6px;color:#3d6655;background:#dce9df;border-radius:4px;padding:2px 4px;margin-left:5px;vertical-align:1px}
+
+/* Workspace switcher */
+.workspace-select{padding-right:8px}
+.workspace-select .select{height:26px;max-width:170px;padding:0 6px;font-size:10px;border-color:transparent;background:transparent;color:inherit;box-shadow:none}
+.workspace-select .select option{color:#263342;background:#fff}
+/* Icon alignment inside buttons */
+.icon{display:inline-flex;align-items:center;justify-content:center;line-height:0;flex:none}
+.btn{line-height:1;white-space:nowrap;vertical-align:middle}
+.btn .icon{margin-right:1px}
+/* Top-bar workspace property menu */
+.workspace-top{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);background:#fff;border-radius:8px;padding:6px 9px;font-size:10px;font-weight:700;color:var(--green-dark);max-width:210px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}
+.workspace-top .icon svg{width:12px;height:12px}
+.workspace-pop{position:absolute;left:0;top:46px;width:410px;max-width:calc(100vw - 40px);background:#fff;border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);z-index:45;padding:14px;animation:rise .16s}
+.workspace-pop-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px}
+.workspace-pop-head b{display:block;font:700 13px Manrope;color:var(--green-dark)}
+.workspace-pop-head small{display:block;color:var(--muted);font-size:9px;margin-top:3px}
+.workspace-pop-head .btn{height:30px;padding:0 10px;font-size:9px}
+.workspace-pop-list{display:grid;gap:6px;max-height:330px;overflow:auto}
+.workspace-pop-item{display:grid;grid-template-columns:44px 1fr auto;align-items:center;gap:10px;text-align:left;border:1px solid var(--line);background:#fafbf9;border-radius:9px;padding:7px;cursor:pointer}
+.workspace-pop-item:hover{background:var(--sage-2);border-color:var(--green)}
+.workspace-pop-img{width:44px;height:36px;border-radius:6px;background-size:cover;background-position:center;background-color:var(--sage)}
+.workspace-pop-item b{display:block;font-size:10px;color:var(--ink)}
+.workspace-pop-item small{display:block;font-size:9px;color:var(--muted);margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* Busy state for submit buttons */
+.btn:disabled{opacity:.72;cursor:wait;transform:none}
+.spinner{display:inline-block;width:12px;height:12px;margin-right:7px;border:2px solid rgba(255,255,255,.45);border-top-color:#fff;border-radius:50%;vertical-align:-2px;animation:spin .7s linear infinite}
+.btn-secondary .spinner,.btn-quiet .spinner{border-color:rgba(40,75,60,.25);border-top-color:var(--green)}
+@keyframes spin{to{transform:rotate(360deg)}}

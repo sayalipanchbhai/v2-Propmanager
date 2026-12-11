@@ -1023,9 +1023,16 @@ def register():
         return api_error("This email domain is reserved for demo accounts.", 400)
     try:
         with connect() as db:
+            now = int(time.time())
             cursor = db.execute("INSERT INTO users(email, name, role, password_hash, created_at) VALUES (?, ?, ?, ?, ?)",
-                                (email, name, role, hasher.hash(password), int(time.time())))
+                                (email, name, role, hasher.hash(password), now))
             user_id = cursor.lastrowid
+            if role == "owner":
+                # Every owner starts with a private workspace for their properties, vendors and documents.
+                org = db.execute("INSERT INTO organizations(name,slug,created_by,created_at) VALUES(?,?,?,?)",
+                                 (f"{name}'s Workspace", f"{org_slug(name + '-workspace')}-{user_id}", user_id, now))
+                db.execute("INSERT INTO org_members(org_id,user_id,role,created_at) VALUES(?,?,'org_admin',?)",
+                           (org.lastrowid, user_id, now))
     except INTEGRITY_ERRORS:
         return api_error("We couldn't create an account with those details. Check the email or sign in.", 409)
     response = make_response(jsonify(user={"id": user_id, "email": email, "name": name, "role": role, "created_at": int(time.time())}), 201)
@@ -1233,7 +1240,7 @@ def list_properties():
 def create_property():
     csrf_error = require_csrf()
     if csrf_error: return csrf_error
-    user, error = need_role("owner")
+    user, error = need_role("owner", "broker")
     if error: return error
     body = json_body()
     title, address = str(body.get("title", "")).strip(), str(body.get("address", "")).strip()
@@ -1246,12 +1253,20 @@ def create_property():
     if image_url is None or extras is None: return api_error("Check the listing details and try again.", 400)
     if not 3 <= len(title) <= 100 or not 5 <= len(address) <= 240 or rent < 1 or not 1 <= unit_count <= 500 or property_type not in ("Apartment", "PG/Hostel", "Office/Commercial"):
         return api_error("Check the listing details and try again.", 400)
+    try: org_id = int(body.get("org_id") or 0) or None
+    except (TypeError, ValueError, OverflowError): return api_error("Choose a valid workspace.", 400)
     with connect() as db:
+        if org_id:
+            _, error = require_org(db, org_id, user, ("org_admin", "broker", "manager"))
+            if error: return error
+        else:
+            row = db.execute("SELECT org_id FROM org_members WHERE user_id=? ORDER BY id LIMIT 1", (user["id"],)).fetchone()
+            org_id = row["org_id"] if row else None
         now = int(time.time())
-        cur = db.execute("""INSERT INTO properties(owner_id,title,property_type,address,description,monthly_rent,bedrooms,unit_count,
+        cur = db.execute("""INSERT INTO properties(owner_id,org_id,title,property_type,address,description,monthly_rent,bedrooms,unit_count,
                             image_url,amenities,furnished,latitude,longitude,deposit_paise,available_from,created_at)
-                            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-                         (user["id"], title, property_type, address, description, rent, unit_count, unit_count, image_url,
+                            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                         (user["id"], org_id, title, property_type, address, description, rent, unit_count, unit_count, image_url,
                           extras["amenities"], extras["furnished"], extras["latitude"], extras["longitude"],
                           extras["deposit_paise"], extras["available_from"], now))
         property_id = cur.lastrowid
@@ -1359,6 +1374,9 @@ def verify_property(property_id):
         if user["role"] != "broker":
             if not prop["org_id"]:
                 return api_error("Only brokers can verify unlinked listings.", 403)
+            # Every owner admins their own workspace, so admin rights alone must not let them self-verify.
+            if prop["owner_id"] == user["id"]:
+                return api_error("Someone else must verify your own listing.", 403)
             _, error = require_org(db, prop["org_id"], user, ("org_admin", "broker"))
             if error: return error
         db.execute("UPDATE properties SET verification_status='Verified',verified_at=?,verified_by=? WHERE id=?",
@@ -2713,7 +2731,7 @@ def list_tickets():
 def create_ticket():
     csrf_error = require_csrf()
     if csrf_error: return csrf_error
-    user, error = need_role("renter")
+    user, error = need_role("renter", "owner", "broker")
     if error: return error
     body = json_body()
     try: property_id = int(body.get("property_id"))
@@ -2724,12 +2742,26 @@ def create_ticket():
     if category not in ("Maintenance", "Plumbing", "Electrical", "Appliance", "Structural", "Personal safety", "Neighbourhood safety", "Security/access", "Cleanliness/facilities", "Other") or priority not in ("Low", "Medium", "High", "Urgent"):
         return api_error("Choose a valid issue category and priority.", 400)
     with connect() as db:
-        # A renter can only report on a property where their application was accepted.
-        lives_there = db.execute("SELECT 1 FROM applications WHERE renter_id=? AND property_id=? AND status='Accepted'", (user["id"], property_id)).fetchone()
-        if not lives_there: return api_error("Maintenance requests are available for your accepted rental only.", 403)
-        prop = db.execute("SELECT owner_id,title FROM properties WHERE id=?", (property_id,)).fetchone()
+        prop = db.execute("SELECT owner_id,org_id,title FROM properties WHERE id=?", (property_id,)).fetchone()
+        if not prop: return api_error("Choose a valid property.", 404)
+        renter_id = user["id"]
+        if user["role"] == "renter":
+            # A renter can only report on a property where their application was accepted.
+            lives_there = db.execute("SELECT 1 FROM applications WHERE renter_id=? AND property_id=? AND status='Accepted'", (user["id"], property_id)).fetchone()
+            if not lives_there: return api_error("Maintenance requests are available for your accepted rental only.", 403)
+        else:
+            if prop["owner_id"] != user["id"] and user["role"] != "broker" and not (prop["org_id"] and org_role(db, prop["org_id"], user)):
+                return api_error("This property is not in your workspace.", 403)
+            # Staff may log an issue on behalf of a resident, but only one who rents this home.
+            if body.get("renter_id") not in (None, "", 0):
+                try: renter_id = int(body.get("renter_id"))
+                except (TypeError, ValueError, OverflowError): return api_error("Choose a valid resident.", 400)
+                if renter_id != user["id"] and not db.execute(
+                        "SELECT 1 FROM applications WHERE renter_id=? AND property_id=? AND status='Accepted'",
+                        (renter_id, property_id)).fetchone():
+                    return api_error("Choose a resident who rents this home.", 400)
         now = int(time.time())
-        cur = db.execute("INSERT INTO maintenance_tickets(property_id,renter_id,title,description,category,priority,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)", (property_id,user["id"],title,description,category,priority,now,now))
+        cur = db.execute("INSERT INTO maintenance_tickets(property_id,renter_id,title,description,category,priority,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)", (property_id,renter_id,title,description,category,priority,now,now))
         ticket_id = cur.lastrowid
         db.execute("INSERT INTO ticket_events(ticket_id,actor_id,event_type,new_status,note,created_at) VALUES(?,?,'created','Pending',?,?)", (ticket_id,user["id"],title,now))
         message = f"{priority} priority {category.lower()} issue: {title}"
@@ -2793,7 +2825,10 @@ def operate_ticket(ticket_id):
             except (TypeError, ValueError): return api_error("Choose a valid assignee.", 400)
             if assignee_id is not None:
                 if row["org_id"]:
-                    member = db.execute("SELECT 1 FROM org_members WHERE org_id=? AND user_id=?", (row["org_id"], assignee_id)).fetchone()
+                    # Brokers serve every organization, so they can take any issue as well as members.
+                    member = db.execute("""SELECT 1 FROM org_members WHERE org_id=? AND user_id=?
+                                           UNION SELECT 1 FROM users WHERE id=? AND role='broker'""",
+                                        (row["org_id"], assignee_id, assignee_id)).fetchone()
                     if not member: return api_error("Choose a member of this organization.", 400)
                 elif not db.execute("SELECT 1 FROM users WHERE id=? AND role='broker'", (assignee_id,)).fetchone():
                     return api_error("Choose a broker to handle this unlinked issue.", 400)

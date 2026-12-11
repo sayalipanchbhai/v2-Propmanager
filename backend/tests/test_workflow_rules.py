@@ -138,3 +138,66 @@ def test_csv_cells_that_spreadsheets_would_run_as_formulas_are_neutralised():
     for text in ("=HYPERLINK(\"http://x\")", "+1", "-2", "@SUM(A1)", "\tcmd", "\rcmd"):
         assert auth_app.csv_cell(text).startswith("'")
     assert auth_app.csv_cell("Leaking tap") == "Leaking tap"
+
+
+def test_owner_gets_a_workspace_and_new_properties_join_it(client):
+    owner = client
+    register(owner, "owner@example.test", "owner")
+    orgs = owner.get("/api/orgs").get_json()["organizations"]
+    assert len(orgs) == 1 and orgs[0]["member_role"] == "org_admin"
+    property_id = make_property(owner, 1)
+    assert owner.get(f"/api/properties/{property_id}").get_json()["property"]["org_id"] == orgs[0]["id"]
+
+
+def test_property_cannot_be_added_to_someone_elses_workspace(client):
+    owner, other = client, auth_app.app.test_client()
+    register(owner, "owner@example.test", "owner")
+    register(other, "other@example.test", "owner")
+    other_org = other.get("/api/orgs").get_json()["organizations"][0]["id"]
+    response = post_json(owner, "/api/properties", {"title": "Willow PG Rooms", "address": "Kothrud, Pune",
+                         "monthly_rent": 14500, "property_type": "PG/Hostel", "unit_count": 1, "org_id": other_org})
+    assert response.status_code == 403
+
+
+def test_broker_can_add_a_property(client):
+    create_broker()
+    login(client, "broker@example.test")
+    response = post_json(client, "/api/properties", {"title": "Broker Listed Flat", "address": "Baner, Pune",
+                         "monthly_rent": 21000, "property_type": "Apartment", "unit_count": 2})
+    assert response.status_code == 201
+
+
+def test_owner_and_broker_can_log_requests_only_for_homes_they_manage(client):
+    owner, stranger, renter, broker = (client, auth_app.app.test_client(),
+                                       auth_app.app.test_client(), auth_app.app.test_client())
+    register(owner, "owner@example.test", "owner")
+    register(stranger, "stranger@example.test", "owner")
+    register(renter, "renter@example.test")
+    create_broker()
+    login(broker, "broker@example.test")
+    property_id = make_property(owner, 2)
+    rent(owner, renter, property_id)
+    renter_id = renter.get("/api/auth/me").get_json()["user"]["id"]
+    stranger_id = stranger.get("/api/auth/me").get_json()["user"]["id"]
+    issue = {"property_id": property_id, "title": "Lift is stuck", "description": "The lift stops between floors",
+             "category": "Maintenance", "priority": "High"}
+
+    assert post_json(owner, "/api/tickets", issue).status_code == 201
+    assert post_json(broker, "/api/tickets", issue).status_code == 201
+    assert post_json(stranger, "/api/tickets", issue).status_code == 403
+    # On behalf of the resident who rents it: allowed. Anyone else: rejected.
+    assert post_json(owner, "/api/tickets", {**issue, "renter_id": renter_id}).status_code == 201
+    assert post_json(owner, "/api/tickets", {**issue, "renter_id": stranger_id}).status_code == 400
+    assert post_json(owner, "/api/tickets", {**issue, "property_id": 999999}).status_code == 404
+    titles = [t["title"] for t in renter.get("/api/tickets").get_json()["tickets"]]
+    assert titles.count("Lift is stuck") == 1
+
+
+def test_owner_cannot_verify_their_own_listing(client):
+    owner, broker = client, auth_app.app.test_client()
+    register(owner, "owner@example.test", "owner")
+    create_broker()
+    login(broker, "broker@example.test")
+    property_id = make_property(owner, 1)
+    assert post_json(owner, f"/api/properties/{property_id}/verify", {}).status_code == 403
+    assert post_json(broker, f"/api/properties/{property_id}/verify", {}).status_code == 200
